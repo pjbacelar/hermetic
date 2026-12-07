@@ -24,9 +24,9 @@ I built Hermetic to fix my own problem. I work on a 49" ultrawide (5120 x 1440) 
 
 **It's tuned for my setup, so make it yours.** Hermetic is one Lua file (the engine) and one SwiftUI file (the settings app). Point your AI at this repo and ask it to change how something works (different grid, different shortcuts, a layout for your apps, a feature I never needed). That's kind of the point. Think of it as a good head start, not a finished product.
 
-**▶ [Watch the 2 minute walkthrough](docs/media/hermetic-walkthrough.mp4)** (narrated, every feature)
+**▶ Watch the 2 minute walkthrough** (narrated, every feature, sound on)
 
-[![Hermetic walkthrough](docs/media/walkthrough-poster.jpg)](docs/media/hermetic-walkthrough.mp4)
+https://github.com/user-attachments/assets/5b43b01e-897a-4f07-b9a1-412b364669b0
 
 ## Thank you, Hammerspoon
 
