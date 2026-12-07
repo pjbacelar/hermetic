@@ -25,3 +25,7 @@ app/build/
 .idea/
 .claude/
 *.swp
+
+# Design tooling output
+.hallmark/
+.shots/
