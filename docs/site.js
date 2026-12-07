@@ -12,6 +12,9 @@
       `<a href="${url}"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=${PH_POST_ID}&theme=light" alt="Hermetic on Product Hunt" width="250" height="54"></a>`;
   }
 
+  /* touch screens tap, keyboards press */
+  if (matchMedia("(hover: none)").matches) { const tr = document.querySelector(".demo__try"); if (tr) tr.textContent = "Try it: tap a key"; }
+
   /* ---------- The grid ---------- */
   const grid = document.getElementById("grid");
   const status = document.getElementById("status");

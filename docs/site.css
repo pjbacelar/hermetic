@@ -97,7 +97,7 @@ section { padding-block: var(--section-gap-s); }
 .cap:active, .cap.is-pressed { transform: translateY(3px); background: var(--color-ink); color: var(--color-paper); }
 .cap:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .cap:disabled { opacity: 0.5; cursor: not-allowed; }
-.demo__status { justify-self: end; font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-xs); min-height: 48px; }
+.demo__status { justify-self: end; text-wrap: balance; font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-xs); min-height: 48px; }
 @media (max-width: 60rem) { .demo__bar { grid-template-columns: minmax(0, 1fr); } .demo__status { justify-self: start; min-height: 0; } }
 @media (max-width: 40rem) {
   .grid { aspect-ratio: 2 / 1; }
