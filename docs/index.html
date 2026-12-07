@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermetic: every Mac window on a grid, one shortcut away</title>
+<meta name="description" content="Hermetic is a free, open-source window manager for macOS. Every window snaps to a grid, and ⌃⌥⌘ plus one key moves, resizes and arranges everything.">
+<meta property="og:title" content="Hermetic: every Mac window on a grid, one shortcut away">
+<meta property="og:description" content="Free, open-source window manager for macOS. Built on Hammerspoon.">
+<meta property="og:image" content="https://pjbacelar.github.io/hermetic/media/og.png">
+<meta property="og:url" content="https://pjbacelar.github.io/hermetic/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="media/logo.png">
+<style>
+  :root {
+    --bg: #070b1f; --bg2: #0d1433; --ink: #eef2ff; --dim: #9aa6d6;
+    --blue: #2f4bd8; --blue2: #5b7cff; --cyan: #8fe3ff; --line: rgba(143,170,255,.16);
+    --spring: cubic-bezier(.34,1.56,.64,1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(1200px 600px at 50% -10%, #1b2a7a 0%, transparent 60%), var(--bg);
+    color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased; overflow-x: hidden;
+  }
+  a { color: inherit; }
+  .wrap { width: min(1120px, 92vw); margin: 0 auto; }
+
+  /* nav */
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; text-decoration: none; }
+  .brand img { width: 32px; height: 32px; }
+  .gh-mini { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-size: 14px; color: var(--dim);
+    padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; transition: .2s; }
+  .gh-mini:hover { color: var(--ink); border-color: var(--blue2); }
+
+  /* hero */
+  .hero { text-align: center; padding: 16px 0 28px; }
+  .hero .logo { width: 92px; height: 92px; animation: bob 4s ease-in-out infinite; filter: drop-shadow(0 18px 40px rgba(60,100,255,.45)); }
+  @keyframes bob { 50% { transform: translateY(-10px) rotate(-3deg); } }
+  h1 { font-size: clamp(40px, 7vw, 76px); line-height: 1.02; letter-spacing: -.035em; margin: 22px 0 16px; font-weight: 800; }
+  h1 .grad { background: linear-gradient(90deg, var(--cyan), var(--blue2) 60%, #b28cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { font-size: clamp(17px, 2.2vw, 21px); color: var(--dim); max-width: 640px; margin: 0 auto; }
+  .sub kbd { font-size: .85em; }
+  .ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 30px 0 22px; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px; border-radius: 14px; font-weight: 650; font-size: 16px;
+    text-decoration: none; transition: transform .25s var(--spring), box-shadow .25s; border: 1px solid var(--line); }
+  .btn:hover { transform: translateY(-3px) scale(1.03); }
+  .btn.primary { background: linear-gradient(180deg, var(--blue2), var(--blue)); border-color: transparent; box-shadow: 0 10px 30px rgba(70,100,255,.45); }
+  .btn.ghost { background: rgba(255,255,255,.04); }
+  .btn svg { width: 20px; height: 20px; }
+  .meta { color: var(--dim); font-size: 13px; }
+  .ph { display: flex; justify-content: center; margin: 22px 0 0; min-height: 54px; }
+  .ph-soon { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; padding: 10px 18px; border-radius: 12px;
+    border: 1px dashed rgba(255,140,90,.6); color: #ffb28f; font-weight: 600; font-size: 14px; }
+
+  kbd { font-family: inherit; display: inline-block; min-width: 1.9em; text-align: center; padding: .12em .45em; border-radius: .4em;
+    background: linear-gradient(180deg, #2a356f, #1a2253); border: 1px solid #3c4a94; border-bottom-width: 3px; color: #fff; font-weight: 600; }
+
+  /* stage */
+  .stage-wrap { margin: 34px auto 0; perspective: 1400px; }
+  .monitor { position: relative; aspect-ratio: 32 / 10; background: #0b1030; border-radius: 18px; border: 10px solid #151b3d;
+    box-shadow: 0 40px 120px rgba(20,40,160,.45), inset 0 0 0 1px rgba(255,255,255,.04); overflow: hidden;
+    transform: rotateX(8deg); transform-origin: 50% 100%; }
+  .monitor::before { content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 12.5% 50%; opacity: 0; transition: opacity .4s; }
+  .monitor.grid-on::before { opacity: 1; }
+  .stand { width: 120px; height: 34px; margin: 0 auto; background: linear-gradient(#151b3d, #0d1230); clip-path: polygon(30% 0, 70% 0, 100% 100%, 0 100%); }
+  .win { position: absolute; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    transition: left .7s var(--spring), top .7s var(--spring), width .7s var(--spring), height .7s var(--spring), opacity .4s, transform .5s var(--spring); }
+  .win .bar { height: 14px; display: flex; gap: 4px; align-items: center; padding: 0 6px; background: rgba(0,0,0,.18); }
+  .win .bar i { width: 5px; height: 5px; border-radius: 50%; background: #ff5f57; } .win .bar i:nth-child(2) { background: #febc2e; } .win .bar i:nth-child(3) { background: #28c840; }
+  .win .bar b { font-size: 8px; font-weight: 600; margin-left: 4px; opacity: .75; white-space: nowrap; }
+  .win.chat { background: #3b1d4a; color: #fff; } .win.web { background: #f6f7fb; color: #222; } .win.term { background: #0a0c12; color: #6dfc9b; }
+  .win.gone { opacity: 0; transform: scale(.6) translateY(40%); }
+  .win.focus { z-index: 5; box-shadow: 0 0 0 2px var(--cyan), 0 14px 40px rgba(0,0,0,.6); }
+  .body { padding: 6px; display: grid; gap: 4px; }
+  .chat .body span { height: 5px; border-radius: 3px; background: rgba(255,255,255,.35); }
+  .chat .body span:nth-child(odd) { width: 70%; } .chat .body span:nth-child(3n) { width: 45%; background: #f5c8ff88; }
+  .web .body .url { height: 7px; border-radius: 4px; background: #dfe3ee; }
+  .web .body .hero-b { height: 28px; border-radius: 4px; background: linear-gradient(90deg, #c9d4ff, #e6d9ff); }
+  .web .body span { height: 4px; border-radius: 2px; background: #cfd4e2; }
+  .term .body { display: block; font: 7px/1.25 ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; }
+  .term .body div { overflow: hidden; width: 0; animation: type 2.4s steps(30) infinite; }
+  .term .body div:nth-child(2) { animation-delay: .3s; color: #9aa6d6; } .term .body div:nth-child(3) { animation-delay: .6s; } .term .body div:nth-child(4) { animation-delay: .9s; color: #ffd479; }
+  @keyframes type { 0% { width: 0 } 60%, 100% { width: 100% } }
+  .hud { position: absolute; left: 50%; bottom: 7%; transform: translate(-50%, 20px) scale(.9); opacity: 0; display: flex; gap: 6px; align-items: center;
+    padding: 9px 16px; border-radius: 999px; background: rgba(10,12,30,.82); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.12);
+    font-weight: 600; font-size: clamp(11px, 1.4vw, 16px); white-space: nowrap; transition: .45s var(--spring); z-index: 10; }
+  .hud.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  .hud .lbl { margin-left: 8px; }
+
+  /* sections */
+  section { padding: 90px 0 10px; }
+  h2 { font-size: clamp(30px, 4.4vw, 46px); letter-spacing: -.03em; line-height: 1.08; text-align: center; font-weight: 800; }
+  .lede { text-align: center; color: var(--dim); margin: 12px auto 0; max-width: 560px; font-size: 18px; }
+
+  /* feature switcher */
+  .keys { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 34px 0 22px; }
+  .key { cursor: pointer; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--ink); border-radius: 14px;
+    padding: 9px 10px; font: inherit; font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    transition: transform .25s var(--spring), border-color .2s, background .2s; }
+  .key:hover { transform: translateY(-3px); }
+  .key.on { border-color: var(--blue2); background: rgba(91,124,255,.16); transform: translateY(-3px) scale(1.04); }
+  .key kbd { font-size: 12px; }
+  .screen { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); background: #000; aspect-ratio: 32 / 9; }
+  .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity .35s; }
+  .caption { text-align: center; color: var(--dim); margin-top: 14px; min-height: 1.6em; }
+  .caption b { color: var(--ink); }
+  .progress { height: 3px; background: var(--line); border-radius: 3px; margin-top: 10px; overflow: hidden; }
+  .progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--blue2)); }
+
+  /* video */
+  .video { margin-top: 34px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+  .video video { display: block; width: 100%; height: auto; }
+
+  /* install */
+  .term-box { max-width: 640px; margin: 34px auto 0; border-radius: 14px; background: #05070f; border: 1px solid var(--line); overflow: hidden; text-align: left; }
+  .term-box .tb { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .term-box .tb i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; } .term-box .tb i:nth-child(2) { background: #febc2e; } .term-box .tb i:nth-child(3) { background: #28c840; }
+  .term-box .tb button { margin-left: auto; font: inherit; font-size: 12px; color: var(--dim); background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  .term-box .tb button:hover { color: var(--ink); }
+  .term-box pre { padding: 18px 20px; font: 15px/1.7 ui-monospace, Menlo, monospace; color: #cfe3ff; overflow-x: auto; }
+  .term-box pre .p { color: #6dfc9b; user-select: none; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; max-width: 820px; margin: 28px auto 0; }
+  .step { padding: 18px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,.02); }
+  .step b { display: block; margin-bottom: 4px; } .step span { color: var(--dim); font-size: 14px; }
+  @media (max-width: 720px) { .steps { grid-template-columns: 1fr; } }
+
+  /* closing */
+  .closing { text-align: center; padding: 110px 0 40px; }
+  .closing .ctas { margin-top: 26px; }
+  footer { border-top: 1px solid var(--line); margin-top: 60px; padding: 26px 0 40px; color: var(--dim); font-size: 14px;
+    display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; }
+  footer a { color: var(--dim); } footer a:hover { color: var(--ink); }
+
+  .reveal { opacity: 0; transform: translateY(26px); transition: opacity .8s, transform .8s var(--spring); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .term .body div { width: 100%; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><img src="media/logo.png" alt="">Hermetic</a>
+    <a class="gh-mini" href="https://github.com/pjbacelar/hermetic">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      Star on GitHub
+    </a>
+  </nav>
+
+  <header class="hero">
+    <img class="logo" src="media/logo.png" alt="Hermetic app icon">
+    <h1>Too many windows?<br><span class="grad">One shortcut.</span></h1>
+    <p class="sub">Hermetic snaps every Mac window to a grid. Hold <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd> and press one key to move, resize or arrange everything. Free and open source.</p>
+    <div class="ctas">
+      <a class="btn primary" href="https://github.com/pjbacelar/hermetic">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        Get it on GitHub
+      </a>
+      <a class="btn ghost" href="#demo">▶ Watch the 2 min demo</a>
+    </div>
+    <div class="meta">macOS 14+ · Apple silicon · MIT license · built on Hammerspoon</div>
+    <div class="ph" id="ph"></div>
+
+    <div class="stage-wrap">
+      <div class="monitor" id="monitor" aria-label="Animated demo: windows snapping into layouts">
+        <div class="hud" id="hud"></div>
+      </div>
+      <div class="stand"></div>
+    </div>
+  </header>
+
+  <section class="reveal" id="features">
+    <h2>Every shortcut does one thing, fast.</h2>
+    <p class="lede">Click a key, or just watch.</p>
+    <div class="keys" id="keys"></div>
+    <div class="screen"><img id="shot" alt=""></div>
+    <div class="progress"><i id="bar"></i></div>
+    <p class="caption" id="cap"></p>
+  </section>
+
+  <section class="reveal" id="demo">
+    <h2>The whole tour in 2 minutes.</h2>
+    <p class="lede">Narrated, every feature, sound on.</p>
+    <div class="video">
+      <video controls preload="none" poster="media/walkthrough-poster.jpg" playsinline>
+        <source src="media/hermetic-walkthrough.mp4" type="video/mp4">
+      </video>
+    </div>
+  </section>
+
+  <section class="reveal" id="install">
+    <h2>Install in 30 seconds.</h2>
+    <p class="lede">Hammerspoon comes bundled. Nothing else to install.</p>
+    <div class="term-box">
+      <div class="tb"><i></i><i></i><i></i><button id="copy">Copy</button></div>
+<pre id="cmd"><span class="p">$ </span>git clone https://github.com/pjbacelar/hermetic.git
+<span class="p">$ </span>cd hermetic
+<span class="p">$ </span>./install.sh</pre>
+    </div>
+    <div class="steps">
+      <div class="step"><b>1. Run the installer</b><span>It builds the app and links the engine.</span></div>
+      <div class="step"><b>2. Grant two permissions</b><span>Accessibility and Screen Recording. The app shows what's missing.</span></div>
+      <div class="step"><b>3. Make it yours</b><span>One Lua file, one Swift file. Ask your AI to change anything.</span></div>
+    </div>
+  </section>
+
+  <section class="closing reveal">
+    <h2>Built on the shoulders of <a href="https://www.hammerspoon.org" style="text-decoration-color: var(--blue2)">Hammerspoon</a>.</h2>
+    <p class="lede">Hermetic is a config and a settings app on top of a decade of their work. If you like it, star theirs too.</p>
+    <div class="ctas">
+      <a class="btn primary" href="https://github.com/pjbacelar/hermetic">★ Star Hermetic on GitHub</a>
+      <a class="btn ghost" href="https://github.com/Hammerspoon/hammerspoon">★ Star Hammerspoon</a>
+    </div>
+  </section>
+
+  <footer>
+    <span>Hermetic · MIT license</span>
+    <span><a href="https://github.com/pjbacelar/hermetic">GitHub</a> · <a href="https://github.com/pjbacelar/hermetic/issues">Issues</a> · <a href="https://www.hammerspoon.org">Hammerspoon</a></span>
+  </footer>
+</div>
+
+<script>
+/* Product Hunt: when the launch is scheduled, paste the post id and slug here. The official badge replaces the placeholder. */
+const PH_POST_ID = "";             // e.g. "1012345"
+const PH_SLUG = "hermetic";         // producthunt.com/posts/<slug>
+(() => {
+  const el = document.getElementById("ph");
+  const url = `https://www.producthunt.com/posts/${PH_SLUG}?utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-${PH_SLUG}`;
+  el.innerHTML = PH_POST_ID
+    ? `<a href="${url}" target="_blank" rel="noopener"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=${PH_POST_ID}&theme=dark" alt="Hermetic on Product Hunt" width="250" height="54"></a>`
+    : `<a class="ph-soon" href="https://www.producthunt.com/" target="_blank" rel="noopener">🚀 Launching soon on Product Hunt</a>`;
+})();
+
+/* Animated monitor: 8 x 2 grid, windows spring between scenes */
+const mon = document.getElementById("monitor"), hud = document.getElementById("hud");
+const W = [
+  { id: "chat", cls: "chat", t: "Chat" }, { id: "web", cls: "web", t: "Browser" },
+  ...[1,2,3,4,5,6].map(n => ({ id: "t" + n, cls: "term", t: "Terminal " + n }))
+];
+const lines = ["$ npm run dev", "ready on :3000", "$ git pull", "✓ 3 files changed", "$ cargo build", "compiling…"];
+const els = {};
+W.forEach((w, i) => {
+  const d = document.createElement("div");
+  d.className = "win " + w.cls;
+  let body = "";
+  if (w.cls === "chat") body = "<span></span>".repeat(9);
+  if (w.cls === "web") body = '<div class="url"></div><div class="hero-b"></div>' + "<span></span>".repeat(6);
+  if (w.cls === "term") body = [0,1,2,3].map(k => `<div>${lines[(i + k) % lines.length]}</div>`).join("");
+  d.innerHTML = `<div class="bar"><i></i><i></i><i></i><b>${w.t}</b></div><div class="body">${body}</div>`;
+  mon.appendChild(d); els[w.id] = d;
+});
+const place = (id, [c, r, w, h], opts = {}) => {
+  const e = els[id], g = 5;
+  e.style.left = `calc(${c * 12.5}% + ${g}px)`; e.style.top = `calc(${r * 50}% + ${g}px)`;
+  e.style.width = `calc(${w * 12.5}% - ${2 * g}px)`; e.style.height = `calc(${h * 50}% - ${2 * g}px)`;
+  e.classList.toggle("gone", !!opts.gone); e.classList.toggle("focus", !!opts.focus);
+};
+const L1 = { chat: [0,0,2,2], web: [2,0,3,2], t1: [5,0,1,1], t2: [5,1,1,1], t3: [6,0,1,1], t4: [6,1,1,1], t5: [7,0,1,1], t6: [7,1,1,1] };
+const messy = () => W.forEach(w => {
+  const c = Math.random() * 5.2, r = Math.random() * .55, ww = 1.6 + Math.random() * 1.8, hh = 1.05 + Math.random() * .7;
+  place(w.id, [c, r, ww, hh]);
+});
+const keys = k => k.map(x => `<kbd>${x}</kbd>`).join("");
+const scenes = [
+  { k: null, lbl: "Before: chaos", grid: false, run: messy },
+  { k: ["⌃","⌥","⌘","1"], lbl: "Chat + Browser + Terminals", grid: true, run: () => Object.entries(L1).forEach(([id, a]) => place(id, a)) },
+  { k: ["⌃","⌥","⌘","Space"], lbl: "Centre", grid: true, run: () => { Object.entries(L1).forEach(([id, a]) => place(id, a)); place("web", [2,0,4,2], { focus: true }); } },
+  { k: ["⌃","⌥","⌘","Space"], lbl: "Wider, every press", grid: true, run: () => place("web", [1,0,6,2], { focus: true }) },
+  { k: ["⌃","⌥","⌘","←"], lbl: "Move left", grid: true, run: () => { Object.entries(L1).forEach(([id, a]) => place(id, a)); place("web", [0,0,3,2], { focus: true }); place("chat", [3,0,2,2]); } },
+  { k: ["⌃","⌥","⌘","2"], lbl: "Terminal grid", grid: true, run: () => {
+      place("chat", [0,1,2,1], { gone: true }); place("web", [2,1,3,1], { gone: true });
+      place("t1", [6,0,2,2], { focus: true });
+      ["t2","t3","t4","t5","t6"].forEach((id, i) => place(id, i < 3 ? [i * 2, 0, 2, 1] : [(i - 3) * 3, 1, 3, 1])); } },
+  { k: ["⌃","⌥","⌘","1"], lbl: "And back", grid: true, run: () => Object.entries(L1).forEach(([id, a]) => place(id, a)) },
+];
+let si = 0;
+const step = () => {
+  const s = scenes[si];
+  s.run(); mon.classList.toggle("grid-on", s.grid);
+  hud.classList.remove("show");
+  setTimeout(() => { hud.innerHTML = (s.k ? keys(s.k) : "") + `<span class="lbl">${s.lbl}</span>`; hud.classList.add("show"); }, 120);
+  si = (si + 1) % scenes.length;
+};
+messy(); step();
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (!reduce) setInterval(step, 2200);
+
+/* Feature switcher with GIFs */
+const F = [
+  { k: ["⌃⌥⌘","1"], t: "Layouts", d: "One shortcut puts every app in its place.", g: "layouts" },
+  { k: ["⌃⌥⌘","←→"], t: "Move", d: "One grid column at a time, past the edge it hops a row.", g: "move" },
+  { k: ["⌃⌥⌘",". ,"], t: "Resize", d: "Taller, wider, narrower. Always on the grid.", g: "resize" },
+  { k: ["⌃⌥⌘","Space"], t: "Centre", d: "Centred at half width, grows a column per press.", g: "centre" },
+  { k: ["⌃⌥⌘","N"], t: "New window", d: "Opens straight into the first empty cell.", g: "new-window" },
+  { k: ["⌃⌥⌘","drag"], t: "Swap", d: "Drop one window on another and they trade places.", g: "drag-to-swap" },
+  { k: ["⌃⌥⌘","2"], t: "Terminal grid", d: "Every terminal tiled, the front one tall.", g: "terminal-grid" },
+  { k: ["⌃⌥⌘","="], t: "Save layout", d: "Like how it looks? Save it with its own shortcut.", g: "save-layout" },
+  { k: ["⌃⌥⌘","S"], t: "Screenshot", d: "Just that one window, saved and copied.", g: "screenshot" },
+  { k: ["⌃⌥⌘","R"], t: "Record", d: "Record one window. Press again to stop.", g: "record" },
+];
+const keysEl = document.getElementById("keys"), shot = document.getElementById("shot"), cap = document.getElementById("cap"), bar = document.getElementById("bar");
+let fi = 0, timer, auto = !reduce;
+F.forEach((f, i) => {
+  const b = document.createElement("button");
+  b.className = "key"; b.innerHTML = `<span>${f.k.map(x => `<kbd>${x}</kbd>`).join(" ")}</span>${f.t}`;
+  b.onclick = () => { auto = false; show(i); };
+  keysEl.appendChild(b);
+});
+function show(i) {
+  fi = i;
+  [...keysEl.children].forEach((b, j) => b.classList.toggle("on", j === i));
+  shot.style.opacity = 0;
+  const src = `media/${F[i].g}.gif`;
+  const img = new Image(); img.onload = () => { shot.src = src; shot.alt = F[i].t; shot.style.opacity = 1; }; img.src = src;
+  cap.innerHTML = `<b>${F[i].t}.</b> ${F[i].d}`;
+  clearTimeout(timer);
+  bar.style.transition = "none"; bar.style.width = "0";
+  if (auto) { requestAnimationFrame(() => { bar.style.transition = "width 7s linear"; bar.style.width = "100%"; }); timer = setTimeout(() => auto && show((fi + 1) % F.length), 7000); }
+}
+/* start the switcher when it scrolls into view, so GIFs don't load up front */
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  e.target.classList.add("in");
+  if (e.target.id === "features" && !shot.src) show(0);
+}), { threshold: .15 });
+document.querySelectorAll(".reveal").forEach(s => io.observe(s));
+
+document.getElementById("copy").onclick = async (e) => {
+  await navigator.clipboard.writeText("git clone https://github.com/pjbacelar/hermetic.git\ncd hermetic\n./install.sh");
+  e.target.textContent = "Copied ✓"; setTimeout(() => e.target.textContent = "Copy", 1500);
+};
+</script>
+</body>
+</html>
