@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermetic</title>
+<style>
+  :root {
+    --bg: #f2f2f4; --side: #e9e9ec; --panel: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e3e3e6;
+    --chip: #f0f0f2; --ok: #1f9d55; --bad: #d64545; --warn: #b7791f;
+    --purple: #7c3aed; --purple-soft: #ede9fe; --cell: #ddd6fe; --cell-text: #5b21b6; --screen: #f4f1fd;
+    --icon-bg: #f1edfb; --icon-line: #cfc6ea; --icon-other: #c9c4d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1f2025; --side: #26272c; --panel: #2a2b31; --text: #f2f2f4; --muted: #9b9ca3; --line: #36373d;
+      --chip: #34353b; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24;
+      --purple: #8b5cf6; --purple-soft: #2e1f52; --cell: #3b2d6b; --cell-text: #ddd6fe; --screen: #141022;
+      --icon-bg: #1a1530; --icon-line: #3d3266; --icon-other: #4a4560;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none; }
+  html, body { background: transparent !important; height: 100%; overflow: hidden; }
+  .app { display: grid; grid-template-columns: 236px 1fr; height: 100vh; background: var(--bg); border-radius: 12px;
+    overflow: hidden; border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
+  .dragbar { height: 30px; flex: none; cursor: default; display: flex; align-items: center; padding: 0 4px; }
+  .content-drag { position: sticky; top: 0; height: 18px; margin-bottom: -18px; z-index: 2; }
+  .close { width: 13px; height: 13px; border-radius: 50%; background: #ff5f57; border: 0; padding: 0; cursor: pointer;
+    display: grid; place-items: center; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.25); }
+  .close svg { width: 7px; height: 7px; opacity: 0; }
+  .close:hover svg { opacity: .75; }
+  .side { background: var(--side); border-right: 1px solid var(--line); padding: 8px 10px 14px; display: flex; flex-direction: column;
+    gap: 2px; overflow-y: auto; }
+  .ident { display: flex; align-items: center; gap: 10px; padding: 6px 8px 16px; }
+  .ident .logo { width: 34px; height: 34px; border-radius: 8px; padding: 6px; gap: 2.5px; }
+  .appname { font-weight: 700; font-size: 14px; }
+  .ver { color: var(--muted); font-size: 11px; }
+  .nav { display: flex; align-items: center; gap: 9px; width: 100%; background: none; border: 0; color: var(--text);
+    font: 500 13px -apple-system, system-ui; padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; }
+  .nav:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+  .nav[aria-selected="true"] { background: var(--purple); color: #fff; }
+  .nav .ni { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none; }
+  .nav .ni svg { width: 15px; height: 15px; }
+  .side-foot { margin-top: auto; padding: 10px 4px 2px; display: flex; flex-direction: column; gap: 4px; }
+  .side-foot .lbl { color: var(--muted); font-size: 11px; font-weight: 600; padding: 0 6px 2px; }
+  .content { overflow-y: auto; }
+  main { max-width: 760px; margin: 0 auto; padding: 18px 26px 26px; }
+  .hero { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px 20px;
+    text-align: center; margin-bottom: 14px; }
+  .hero .hi { width: 58px; height: 58px; border-radius: 14px; margin: 0 auto 10px; display: grid; place-items: center; }
+  .hero .hi svg { width: 36px; height: 36px; }
+  .hero h1 { font-size: 22px; margin: 0 0 4px; }
+  .hero p { color: var(--muted); margin: 0 auto; max-width: 520px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+  .logo { width: 40px; height: 40px; border-radius: 10px; background: var(--purple); display: grid; flex: none;
+    grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 3px; padding: 7px; }
+  .logo i { background: #fff; border-radius: 2px; opacity: .92; }
+  .logo i:first-child { grid-row: span 2; }
+  .logo i:last-child { opacity: .55; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 1px 0 0; }
+  .perms { margin-left: auto; display: flex; gap: 6px; }
+  .perm { display: flex; align-items: center; gap: 8px; font: 500 12px -apple-system, system-ui; background: none;
+    border: 0; border-radius: 7px; padding: 5px 8px; cursor: pointer; color: var(--text); text-align: left; width: 100%; }
+  .perm:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+  .perm .st { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .tabs { display: flex; gap: 4px; background: var(--chip); border: 1px solid var(--line); border-radius: 10px; padding: 3px;
+    width: fit-content; margin-bottom: 18px; }
+  .tab { background: none; border: 0; color: var(--muted); font: 600 13px -apple-system, system-ui; padding: 6px 16px;
+    border-radius: 7px; cursor: pointer; }
+  .tab:hover { color: var(--text); }
+  .tab[aria-selected="true"] { background: var(--purple); color: #fff; }
+  .pane[hidden] { display: none; }
+
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 0 8px; font-weight: 600; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row.off .what, .row.off .ico { opacity: .45; }
+  .what { flex: 1; min-width: 0; }
+  .name { font-weight: 600; }
+  .desc { color: var(--muted); font-size: 12px; }
+  .warn { color: var(--warn); font-size: 12px; margin-top: 2px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
+
+  .ico { width: 44px; height: 44px; flex: none; border-radius: 10px; background: var(--icon-bg); display: grid; place-items: center; }
+  .ico svg { width: 40px; height: 40px; display: block; }
+
+  .chip { display: inline-flex; align-items: center; gap: 3px; min-width: 116px; justify-content: center;
+    background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 10px; font: 600 13px/1 -apple-system, system-ui; cursor: pointer; white-space: nowrap; }
+  .chip:hover { border-color: var(--muted); }
+  .chip.rec { border-color: var(--purple); color: var(--purple); box-shadow: 0 0 0 3px color-mix(in srgb, var(--purple) 25%, transparent); }
+  .chip.conflict { border-color: var(--bad); color: var(--bad); }
+  .chip.empty { color: var(--muted); font-weight: 500; }
+  .icon-btn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px 6px; border-radius: 6px; font-size: 13px; }
+  .icon-btn:hover { color: var(--text); background: var(--chip); }
+  .icon-btn.hide { visibility: hidden; }
+  .btn { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 12px; font: 500 12px -apple-system, system-ui; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--purple); border-color: var(--purple); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.danger:hover { border-color: var(--bad); color: var(--bad); }
+
+  .sw { position: relative; width: 34px; height: 20px; flex: none; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw span { position: absolute; inset: 0; background: var(--line); border-radius: 20px; transition: background .15s; cursor: pointer; }
+  .sw span::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+  .sw input:checked + span { background: var(--purple); }
+  .sw input:checked + span::after { transform: translateX(14px); }
+  .sw input:focus-visible + span { outline: 2px solid var(--purple); outline-offset: 2px; }
+
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 170px; height: 6px; border-radius: 6px;
+    background: linear-gradient(var(--purple), var(--purple)) 0 / var(--fill, 50%) 100% no-repeat, var(--line); outline: none; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--purple); box-shadow: 0 1px 3px rgba(0,0,0,.3); cursor: pointer; }
+  input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--purple) 35%, transparent); }
+  input[type=checkbox].cb { width: 15px; height: 15px; accent-color: var(--purple); margin: 0; }
+
+  .ctl { display: flex; align-items: center; gap: 10px; }
+  .num { width: 64px; text-align: right; background: var(--chip); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 6px; font: inherit; -webkit-user-select: text; user-select: text; }
+  .unit { color: var(--muted); width: 22px; }
+  .mods { display: flex; gap: 4px; }
+  .mod { background: var(--chip); border: 1px solid var(--line); color: var(--muted); border-radius: 6px;
+    width: 30px; height: 26px; font-size: 14px; cursor: pointer; }
+  .mod.on { background: var(--purple); color: #fff; border-color: var(--purple); }
+
+  .monhead { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  select { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 10px; font: 600 13px -apple-system, system-ui; min-width: 240px; }
+  select:focus { outline: 2px solid var(--purple); outline-offset: 1px; }
+  .pill { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 20px; padding: 2px 8px; }
+  .linkbtn { background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 12px; padding: 0; }
+  .gridwrap { display: flex; gap: 22px; padding: 18px 14px; align-items: center; }
+  .screen { flex: 1; min-width: 0; background: var(--screen); border: 2px solid var(--line); border-radius: 10px; position: relative; }
+  .screen .cells { position: absolute; inset: 0; display: grid; }
+  .screen .c { background: var(--cell); border-radius: 4px; display: flex; align-items: center; justify-content: center;
+    font-size: 10px; color: var(--cell-text); font-weight: 700; transition: all .15s; overflow: hidden; }
+  .screen .ghostcell { background: transparent; border: 1px dashed var(--line); }
+  .screen .item { border-radius: 5px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; color: #fff; text-align: center; padding: 2px; line-height: 1.2; overflow: hidden; }
+  .screen .item small { font-weight: 500; opacity: .85; font-size: 10px; }
+  .steppers { display: flex; flex-direction: column; gap: 14px; flex: none; width: 170px; }
+  .stepper .lbl { font-weight: 600; margin-bottom: 6px; }
+  .stepper .box { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+  .stepper button { width: 36px; height: 32px; background: var(--chip); color: var(--text); border: 0; font-size: 16px; cursor: pointer; }
+  .stepper button:hover { background: var(--purple); color: #fff; }
+  .stepper button:disabled { opacity: .35; cursor: default; background: var(--chip); color: var(--text); }
+  .stepper output { width: 44px; text-align: center; font-weight: 700; font-size: 15px; }
+
+  .layout { padding: 14px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 240px; gap: 16px; }
+  .layout:first-child { border-top: 0; }
+  .layout.off .screen { opacity: .45; }
+  .lname { width: 100%; background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 6px;
+    padding: 3px 6px; margin: -3px -6px 8px; font: 600 14px -apple-system, system-ui; -webkit-user-select: text; user-select: text; }
+  .lname:hover { border-color: var(--line); }
+  .lname:focus { border-color: var(--purple); outline: none; background: var(--chip); }
+  .lside { display: flex; flex-direction: column; gap: 10px; }
+  .lside .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+  .disp { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+  .disp label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .disp label.dis { opacity: .45; cursor: default; }
+  .lbtns { display: flex; gap: 6px; }
+  .lbtns .btn { flex: 1; }
+  .empty-state { padding: 22px 14px; color: var(--muted); text-align: center; }
+  .capbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); }
+
+  footer { margin-top: 26px; display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="dragbar" data-drag>
+      <button class="close" id="closeBtn" aria-label="Close" title="Close (reopen from the menu bar)">
+        <svg viewBox="0 0 8 8" stroke="#4d0000" stroke-width="1.4" stroke-linecap="round"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg>
+      </button>
+    </div>
+    <div class="ident" data-drag>
+      <div class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div><div class="appname">Hermetic</div><div class="ver" id="ver"></div></div>
+    </div>
+    <nav role="tablist" aria-label="Sections">
+      <button class="nav" role="tab" data-tab="grid"><span class="ni" style="background:#8b5cf6"><svg viewBox="0 0 16 16" fill="#fff"><rect x="1.5" y="2.5" width="5.5" height="5" rx="1"/><rect x="9" y="2.5" width="5.5" height="5" rx="1"/><rect x="1.5" y="8.8" width="5.5" height="5" rx="1"/><rect x="9" y="8.8" width="5.5" height="5" rx="1"/></svg></span>Grid</button>
+      <button class="nav" role="tab" data-tab="layouts"><span class="ni" style="background:#3b82f6"><svg viewBox="0 0 16 16" fill="#fff"><rect x="1.5" y="2.5" width="5.5" height="11.3" rx="1"/><rect x="8.5" y="2.5" width="6" height="5" rx="1"/><rect x="8.5" y="8.8" width="6" height="5" rx="1" opacity=".6"/></svg></span>Saved Layouts</button>
+      <button class="nav" role="tab" data-tab="windows"><span class="ni" style="background:#64748b"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M2 6h12"/><circle cx="4" cy="4.5" r=".4" fill="#fff"/></svg></span>Windows</button>
+    </nav>
+    <div class="side-foot">
+      <div class="lbl">Permissions</div>
+      <div id="perms"></div>
+    </div>
+  </aside>
+
+  <div class="content">
+  <div class="content-drag" data-drag></div>
+  <main>
+  <section class="pane" id="pane-grid" role="tabpanel">
+    <div class="hero">
+      <div class="hi" style="background:#8b5cf6"><svg viewBox="0 0 16 16" fill="#fff"><rect x="1.5" y="2.5" width="5.5" height="5" rx="1"/><rect x="9" y="2.5" width="5.5" height="5" rx="1"/><rect x="1.5" y="8.8" width="5.5" height="5" rx="1"/><rect x="9" y="8.8" width="5.5" height="5" rx="1"/></svg></div>
+      <h1>Grid</h1>
+      <p>Split each monitor into columns and rows. Keyboard moves, New Window and layouts snap to it.</p>
+    </div>
+    <div class="panel" id="gridPanel"></div>
+    <p class="hint">Each monitor keeps its own columns, rows and padding.</p>
+  </section>
+
+  <section class="pane" id="pane-layouts" role="tabpanel" hidden>
+    <div class="hero">
+      <div class="hi" style="background:#3b82f6"><svg viewBox="0 0 16 16" fill="#fff"><rect x="1.5" y="2.5" width="5.5" height="11.3" rx="1"/><rect x="8.5" y="2.5" width="6" height="5" rx="1"/><rect x="8.5" y="8.8" width="6" height="5" rx="1" opacity=".6"/></svg></div>
+      <h1>Saved Layouts</h1>
+      <p>Arrange your apps once and bring them back with a shortcut. Layouts only move windows that are already open.</p>
+    </div>
+    <div class="panel" id="layoutsPanel"></div>
+    <p class="hint">When an app has more windows than spots, they share its area.</p>
+  </section>
+
+  <section class="pane" id="pane-windows" role="tabpanel" hidden>
+    <div class="hero">
+      <div class="hi" style="background:#64748b"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M2 6h12"/><circle cx="4" cy="4.5" r=".4" fill="#fff"/></svg></div>
+      <h1>Windows</h1>
+      <p>Shortcuts for moving, resizing, opening and recording windows. Click a shortcut to change it, Delete clears it, Esc cancels.</p>
+    </div>
+    <div id="shortcuts"></div>
+    <h2>Mouse</h2>
+    <div class="panel">
+      <div class="row" id="dragRow">
+        <label class="sw"><input type="checkbox" id="dragEnabled" aria-label="Drag to swap"><span></span></label>
+        <div class="ico" id="dragIcon"></div>
+        <div class="what">
+          <div class="name">Drag to swap</div>
+          <div class="desc">Hold these keys and drag a window onto another. They swap position and size.</div>
+        </div>
+        <div class="mods" id="dragMods"></div>
+      </div>
+    </div>
+    <h2>Look and feel</h2>
+    <div class="panel" id="settings"></div>
+  </section>
+
+  <footer>
+    <span id="credit"></span>
+    <button class="btn danger" id="resetAll">Reset to defaults</button>
+  </footer>
+  </main>
+  </div>
+</div>
+
+<script>
+const post = (m) => window.webkit && window.webkit.messageHandlers.hermetic.postMessage(m);
+const MOD_ORDER = ["ctrl", "alt", "shift", "cmd"];
+const MOD_SYM = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
+const KEY_LABEL = { up: "↑", down: "↓", left: "←", right: "→", space: "Space", return: "↩", tab: "⇥",
+  home: "Home", end: "End", pageup: "PgUp", pagedown: "PgDn" };
+const CODE_KEY = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Space: "space",
+  Enter: "return", Tab: "tab", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'",
+  BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`",
+  Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown" };
+const COLS = "ABCDEFGHIJKLMNOP";
+
+let S = null, recording = null, lastSig = "", selectedMonitor = null;
+let tab = "grid";
+try { tab = localStorage.getItem("hermetic.tab") || "grid"; } catch (e) {}
+
+const arr = (x) => Array.isArray(x) ? x : (x && typeof x === "object" ? Object.values(x) : []);
+const sortMods = (m) => MOD_ORDER.filter((k) => arr(m).includes(k));
+const label = (mods, key) => !key ? "" : sortMods(mods).map((m) => MOD_SYM[m]).join("") + " " + (KEY_LABEL[key] || key.toUpperCase());
+const sig = (x) => sortMods(x.mods).join("+") + "|" + x.key;
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k === "style") n.setAttribute("style", v);
+    else if (k === "html") n.innerHTML = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v === true) n.setAttribute(k, "");
+    else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(c));
+  return n;
+}
+function switchEl(checked, onchange, aria) {
+  const i = el("input", { type: "checkbox", "aria-label": aria });
+  i.checked = !!checked;
+  i.addEventListener("change", () => onchange(i.checked));
+  return el("label", { class: "sw" }, i, el("span"));
+}
+function paintRange(r) { r.style.setProperty("--fill", ((r.value - r.min) / (r.max - r.min) * 100) + "%"); }
+function busy(box) {
+  const a = document.activeElement;
+  return box.contains(a) && ["INPUT", "SELECT"].includes(a.tagName) && a.type !== "checkbox";
+}
+
+/* ---------- animated icons: a tiny screen (4 x 2 grid) with the window doing the action ---------- */
+const A = (attr, values, dur, extra = "") =>
+  `<animate attributeName="${attr}" values="${values}" dur="${dur}s" repeatCount="indefinite" ${extra}/>`;
+const SCREEN = `<rect x="2.5" y="6.5" width="35" height="27" rx="3.5" fill="none" stroke="var(--icon-line)"/>
+  <path d="M12 8v24M20 8v24M28 8v24M4 20h32" stroke="var(--icon-line)" stroke-width=".6" stroke-dasharray="1.5 1.5"/>`;
+const WIN = (x, y, w, h, anims = "", fill = "var(--purple)") =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.8" fill="${fill}">${anims}</rect>`;
+const SPLINE = 'calcMode="spline" keySplines=".4 0 .2 1;.4 0 .2 1;.4 0 .2 1"';
+const DISC = 'calcMode="discrete"';
+const ICONS = {
+  heightUp: SCREEN + WIN(12.6, 20.6, 6.8, 10.8,
+    A("y", "20.6;8.6;8.6;20.6", 3, `keyTimes="0;.33;.66;1" ${SPLINE}`) + A("height", "10.8;22.8;10.8;10.8", 3, `keyTimes="0;.33;.66;1" ${SPLINE}`)),
+  heightDown: SCREEN + WIN(12.6, 8.6, 6.8, 10.8,
+    A("y", "8.6;8.6;20.6;8.6", 3, `keyTimes="0;.33;.66;1" ${SPLINE}`) + A("height", "10.8;22.8;10.8;10.8", 3, `keyTimes="0;.33;.66;1" ${SPLINE}`)),
+  moveRight: SCREEN + WIN(4.6, 8.6, 6.8, 10.8,
+    A("x", "4.6;12.6;20.6;28.6;4.6;12.6;20.6;28.6", 4, DISC) + A("y", "8.6;8.6;8.6;8.6;20.6;20.6;20.6;20.6", 4, DISC)),
+  moveLeft: SCREEN + WIN(28.6, 20.6, 6.8, 10.8,
+    A("x", "28.6;20.6;12.6;4.6;28.6;20.6;12.6;4.6", 4, DISC) + A("y", "20.6;20.6;20.6;20.6;8.6;8.6;8.6;8.6", 4, DISC)),
+  wider: SCREEN + WIN(4.6, 8.6, 6.8, 10.8, A("width", "6.8;14.8;22.8;30.8", 3.2, DISC)),
+  narrower: SCREEN + WIN(4.6, 8.6, 30.8, 10.8, A("width", "30.8;22.8;14.8;6.8", 3.2, DISC)),
+  centerHalf: SCREEN + WIN(4.6, 12, 9, 12,
+    A("x", "4.6;12.6;12.6;4.6", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("width", "9;14.8;14.8;9", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) +
+    A("y", "12;8.6;8.6;12", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("height", "12;22.8;22.8;12", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`)),
+  tileColumns: SCREEN +
+    WIN(8, 11, 14, 10, A("x", "8;4.6;4.6;8", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("y", "11;8.6;8.6;11", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) +
+      A("width", "14;9.5;9.5;14", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("height", "10;22.8;22.8;10", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`)) +
+    WIN(15, 16, 14, 10, A("x", "15;15.3;15.3;15", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("y", "16;8.6;8.6;16", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) +
+      A("width", "14;9.5;9.5;14", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("height", "10;22.8;22.8;10", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`), "color-mix(in srgb, var(--purple) 70%, white)") +
+    WIN(21, 10, 13, 9, A("x", "21;26;26;21", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("y", "10;8.6;8.6;10", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) +
+      A("width", "13;9.5;9.5;13", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`) + A("height", "9;22.8;22.8;9", 3, `keyTimes="0;.35;.8;1" ${SPLINE}`), "color-mix(in srgb, var(--purple) 45%, white)"),
+  newTerminal: SCREEN + WIN(4.6, 8.6, 6.8, 10.8, "", "var(--icon-other)") + WIN(12.6, 8.6, 6.8, 10.8, "", "var(--icon-other)") +
+    WIN(24, 14, 0, 0, A("x", "24;20.6;20.6;20.6", 2.4, `keyTimes="0;.3;.85;1" ${SPLINE}`) + A("y", "14;8.6;8.6;8.6", 2.4, `keyTimes="0;.3;.85;1" ${SPLINE}`) +
+      A("width", "0;6.8;6.8;6.8", 2.4, `keyTimes="0;.3;.85;1" ${SPLINE}`) + A("height", "0;10.8;10.8;10.8", 2.4, `keyTimes="0;.3;.85;1" ${SPLINE}`) +
+      A("opacity", "0;1;1;0", 2.4, 'keyTimes="0;.3;.85;1"')) +
+    `<path d="M22.4 12.4l1.6 1.4-1.6 1.4" stroke="#fff" stroke-width="1" fill="none">${A("opacity", "0;0;1;1;0", 2.4, 'keyTimes="0;.3;.4;.85;1"')}</path>`,
+  recordWindow: SCREEN + WIN(8.6, 10.6, 22.8, 18.8, "", "var(--icon-other)") +
+    `<rect x="7.4" y="9.4" width="25.2" height="21.2" rx="2.5" fill="none" stroke="var(--purple)" stroke-width="1.4">${A("opacity", ".3;1;.3", 1.6)}</rect>` +
+    `<circle cx="27" cy="14.5" r="2.6" fill="#ef4444">${A("opacity", "1;.25;1", 1.2)}</circle>`,
+  saveLayout: SCREEN + WIN(4.6, 8.6, 14.8, 22.8, "", "var(--purple)") + WIN(20.6, 8.6, 14.8, 10.8, "", "color-mix(in srgb, var(--purple) 70%, white)") +
+    WIN(20.6, 20.6, 14.8, 10.8, "", "color-mix(in srgb, var(--purple) 45%, white)") +
+    `<g><circle cx="31" cy="27" r="6" fill="var(--ok)"/><path d="M31 24v6M28 27h6" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>
+      ${A("opacity", "0;0;1;1;0", 2.6, 'keyTimes="0;.35;.5;.9;1"')}</g>`,
+  dragSwap: SCREEN +
+    WIN(4.6, 8.6, 14.8, 22.8, A("x", "4.6;4.6;20.6;20.6;4.6", 3.2, `keyTimes="0;.2;.5;.8;1" calcMode="spline" keySplines="0 0 1 1;.4 0 .2 1;0 0 1 1;.4 0 .2 1"`), "var(--icon-other)") +
+    WIN(20.6, 8.6, 14.8, 22.8, A("x", "20.6;20.6;4.6;4.6;20.6", 3.2, `keyTimes="0;.2;.5;.8;1" calcMode="spline" keySplines="0 0 1 1;.4 0 .2 1;0 0 1 1;.4 0 .2 1"`)),
+};
+const icon = (id) => el("div", { class: "ico", "aria-hidden": "true", html: `<svg viewBox="0 0 40 40">${ICONS[id] || SCREEN}</svg>` });
+
+/* ---------- tabs ---------- */
+function showTab(t) {
+  tab = t;
+  try { localStorage.setItem("hermetic.tab", t); } catch (e) {}
+  document.querySelectorAll(".nav").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t ? "true" : "false"));
+  document.querySelector(".content").scrollTop = 0;
+  document.querySelectorAll(".pane").forEach((p) => p.hidden = p.id !== "pane-" + t);
+}
+document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+showTab(tab);
+
+/* ---------- shortcut recording (actions and layouts) ---------- */
+function startRecord(id) { recording = id; post({ type: "recordStart" }); rerender(); }
+function stopRecord() { recording = null; post({ type: "recordEnd" }); rerender(); }
+function sendKey(id, mods, key) {
+  if (id.startsWith("layout:")) post({ type: "layoutSet", id: id.slice(7), mods, key });
+  else post({ type: "setKey", id, mods, key });
+}
+document.addEventListener("keydown", (e) => {
+  if (!recording) return;
+  e.preventDefault(); e.stopPropagation();
+  if (["Control", "Alt", "Shift", "Meta", "CapsLock", "Fn"].includes(e.key)) return;
+  const mods = [];
+  if (e.ctrlKey) mods.push("ctrl"); if (e.altKey) mods.push("alt");
+  if (e.shiftKey) mods.push("shift"); if (e.metaKey) mods.push("cmd");
+  if (e.code === "Escape" && !mods.length) return stopRecord();
+  if ((e.code === "Backspace" || e.code === "Delete") && !mods.length) { sendKey(recording, undefined, ""); return stopRecord(); }
+  let key = CODE_KEY[e.code], m;
+  if (!key && (m = e.code.match(/^Key([A-Z])$/))) key = m[1].toLowerCase();
+  if (!key && (m = e.code.match(/^Digit(\d)$/))) key = m[1];
+  if (!key && (m = e.code.match(/^(F\d{1,2})$/))) key = m[1].toLowerCase();
+  if (!key) return;
+  sendKey(recording, mods, key);
+  stopRecord();
+}, true);
+window.addEventListener("blur", () => { if (recording) stopRecord(); });
+
+function allBindings() {
+  const list = arr(S.actions).filter((a) => a.enabled && a.key).map((a) => ({ mods: a.mods, key: a.key }));
+  arr(S.layouts).filter((l) => l.enabled && l.key).forEach((l) => list.push({ mods: l.mods, key: l.key }));
+  const counts = {};
+  list.forEach((b) => counts[sig(b)] = (counts[sig(b)] || 0) + 1);
+  return counts;
+}
+function keyChip(id, mods, key, enabled, counts) {
+  const conflict = enabled && key && counts[sig({ mods, key })] > 1;
+  const isRec = recording === id;
+  return el("button", {
+    class: "chip" + (isRec ? " rec" : "") + (conflict ? " conflict" : "") + (!key ? " empty" : ""),
+    title: "Click to record a new shortcut", onclick: () => startRecord(id),
+  }, isRec ? "Press keys…" : (key ? label(mods, key) : "Not set"));
+}
+
+/* ---------- monitor picker (Grid and Saved Layouts) ---------- */
+function monitors() { return arr(S.screens); }
+function currentMonitor() {
+  const ms = monitors();
+  if (!selectedMonitor || !ms.find((m) => m.name === selectedMonitor))
+    selectedMonitor = (ms.find((m) => m.connected && !m.builtin) || ms[0] || {}).name;
+  return ms.find((m) => m.name === selectedMonitor);
+}
+function monitorHead(extra) {
+  const mon = currentMonitor();
+  const sel = el("select", { "aria-label": "Monitor" },
+    ...monitors().map((m) => {
+      const o = el("option", { value: m.name }, m.name + (m.connected ? "" : " (not connected)"));
+      if (m.name === selectedMonitor) o.selected = true;
+      return o;
+    }));
+  sel.addEventListener("change", () => { selectedMonitor = sel.value; sel.blur(); rerender(); });
+  const head = el("div", { class: "monhead" }, el("span", { class: "name" }, "Monitor"), sel,
+    el("span", { class: "pill" }, mon.connected ? `${Math.round(mon.w)} × ${Math.round(mon.h)}` : "not connected"));
+  if (extra) head.append(extra);
+  return head;
+}
+function screenBox(w, h, maxH) {
+  const box = el("div", { class: "screen" });
+  box.style.aspectRatio = `${w} / ${h}`;
+  if (maxH) box.style.maxHeight = maxH + "px";
+  return box;
+}
+const gapPx = (gap, w) => Math.max(2, Math.round(gap * 3 / Math.max(6, w / 120)));
+
+/* ---------- Grid tab ---------- */
+function renderGrid() {
+  const box = document.getElementById("gridPanel");
+  if (busy(box)) return;
+  box.textContent = "";
+  const mon = currentMonitor();
+  if (!mon) return;
+  const forget = mon.connected ? null : el("button", { class: "linkbtn", onclick: () => post({ type: "forgetMonitor", name: mon.name }) }, "Forget");
+  box.append(monitorHead(forget));
+  const screen = screenBox(mon.w, mon.h, mon.w / mon.h > 3 ? 150 : 260);
+  const cells = el("div", { class: "cells" });
+  const g = gapPx(mon.gap, mon.w);
+  Object.assign(cells.style, { gridTemplateColumns: `repeat(${mon.cols}, 1fr)`, gridTemplateRows: `repeat(${mon.rows}, 1fr)`,
+    gap: g + "px", padding: g + "px" });
+  for (let r = 0; r < mon.rows; r++) for (let c = 0; c < mon.cols; c++) cells.append(el("div", { class: "c" }, COLS[c] + (r + 1)));
+  screen.append(cells);
+  const set = (field, v) => post({ type: "monitor", name: mon.name, field, value: v });
+  const stepper = (lbl, field, val, min, max) => el("div", { class: "stepper" },
+    el("div", { class: "lbl" }, lbl),
+    el("div", { class: "box" },
+      el("button", { "aria-label": "Fewer " + lbl, disabled: val <= min, onclick: () => set(field, val - 1) }, "−"),
+      el("output", {}, String(val)),
+      el("button", { "aria-label": "More " + lbl, disabled: val >= max, onclick: () => set(field, val + 1) }, "+")));
+  const range = el("input", { type: "range", min: 0, max: 64, step: 1, "aria-label": "Padding" });
+  const out = el("output", {}, mon.gap + " px");
+  range.value = mon.gap; paintRange(range); range.style.width = "160px";
+  range.addEventListener("input", () => {
+    paintRange(range); out.textContent = range.value + " px";
+    cells.style.gap = cells.style.padding = gapPx(range.value, mon.w) + "px";
+  });
+  range.addEventListener("change", () => { range.blur(); set("gap", range.value); });
+  box.append(el("div", { class: "gridwrap" }, screen, el("div", { class: "steppers" },
+    stepper("Columns", "cols", mon.cols, 1, 16), stepper("Rows", "rows", mon.rows, 1, 6),
+    el("div", { class: "stepper" }, el("div", { class: "lbl" }, "Padding ", out), range))));
+}
+
+/* ---------- Saved Layouts tab ---------- */
+function appColor(name) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${(h + 250) % 360} 55% 52%)`;
+}
+function layoutPreview(L, mon) {
+  const screen = screenBox(mon ? mon.w : 16, mon ? mon.h : 9, mon && mon.w / mon.h > 3 ? 120 : 200);
+  const cells = el("div", { class: "cells" });
+  Object.assign(cells.style, { gridTemplateColumns: `repeat(${L.cols}, 1fr)`, gridTemplateRows: `repeat(${L.rows}, 1fr)`, gap: "3px", padding: "4px" });
+  for (let r = 0; r < L.rows; r++) for (let c = 0; c < L.cols; c++)
+    cells.append(el("div", { class: "c ghostcell", style: `grid-area: ${r + 1} / ${c + 1}` }));
+  for (const it of arr(L.items)) {
+    const a = arr(it.area);
+    cells.append(el("div", { class: "item", title: it.app + (it.kind === "all" ? ", other windows" : ""),
+      style: `grid-area: ${a[1] + 1} / ${a[0] + 1} / span ${a[3]} / span ${a[2]}; background: ${appColor(it.app)}` },
+      it.app, it.kind === "all" ? el("small", {}, "other windows") : null));
+  }
+  screen.append(cells);
+  return screen;
+}
+function displayPicker(L) {
+  const mons = arr(L.monitors);
+  const isAll = mons.includes("all");
+  const names = [...new Set([...monitors().map((m) => m.name), ...mons.filter((m) => m !== "all")])];
+  const send = (list) => post({ type: "layoutSet", id: L.id, monitors: list.length ? list : ["all"] });
+  const all = el("input", { type: "checkbox", class: "cb" }); all.checked = isAll;
+  all.addEventListener("change", () => send(all.checked ? ["all"] : [selectedMonitor]));
+  const box = el("div", { class: "disp" }, el("label", {}, all, "All Displays"));
+  for (const n of names) {
+    const c = el("input", { type: "checkbox", class: "cb" });
+    c.checked = isAll || mons.includes(n); c.disabled = isAll;
+    c.addEventListener("change", () => {
+      const cur = mons.filter((m) => m !== "all");
+      send(c.checked ? [...cur, n] : cur.filter((m) => m !== n));
+    });
+    box.append(el("label", { class: isAll ? "dis" : "" }, c, n));
+  }
+  return box;
+}
+function renderLayouts(counts) {
+  const box = document.getElementById("layoutsPanel");
+  if (busy(box)) return;
+  box.textContent = "";
+  const mon = currentMonitor();
+  if (!mon) return;
+  box.append(monitorHead());
+  const mine = arr(S.layouts).filter((l) => arr(l.monitors).includes("all") || arr(l.monitors).includes(mon.name));
+  const list = el("div");
+  if (!mine.length) list.append(el("div", { class: "empty-state" }, "No saved layouts for this monitor yet."));
+  for (const L of mine) {
+    const name = el("input", { class: "lname", type: "text", "aria-label": "Layout name" });
+    name.value = L.name;
+    name.addEventListener("change", () => post({ type: "layoutSet", id: L.id, name: name.value.trim() || L.name }));
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); });
+    const warn = L.enabled && L.key && counts[sig(L)] > 1 ? el("div", { class: "warn" }, "Same shortcut as another action.")
+      : L.system ? el("div", { class: "warn" }, "macOS also uses this shortcut.") : null;
+    list.append(el("div", { class: "layout" + (L.enabled ? "" : " off") },
+      el("div", {}, name, layoutPreview(L, mon)),
+      el("div", { class: "lside" },
+        el("div", { class: "line" }, "Enabled", switchEl(L.enabled, (v) => post({ type: "layoutSet", id: L.id, enabled: v }), "Enable " + L.name)),
+        el("div", { class: "line" }, "Shortcut", keyChip("layout:" + L.id, L.mods, L.key, L.enabled, counts)),
+        warn,
+        el("div", { class: "line" }, "Minimise other windows",
+          switchEl(L.minimizeOthers, (v) => post({ type: "layoutSet", id: L.id, minimizeOthers: v }), "Minimise other windows")),
+        el("div", { class: "line", style: "align-items:flex-start" }, "Displays", displayPicker(L)),
+        el("div", { class: "lbtns" },
+          el("button", { class: "btn primary", onclick: () => post({ type: "layoutApply", id: L.id }) }, "Apply now"),
+          el("button", { class: "btn danger", onclick: () => post({ type: "layoutDelete", id: L.id }) }, "Delete")))));
+  }
+  box.append(list);
+  const saveKey = arr(S.actions).find((a) => a.id === "saveLayout");
+  if (mon.connected) box.append(el("div", { class: "capbar" },
+    el("div", { class: "desc" }, "Arrange your windows on this monitor, then save them as a layout" +
+      (saveKey && saveKey.enabled && saveKey.key ? ` (or press ${label(saveKey.mods, saveKey.key)} anywhere).` : ".")),
+    el("button", { class: "btn primary", onclick: () => post({ type: "layoutCapture", monitor: mon.name }) }, "Save current windows")));
+}
+
+/* ---------- Windows tab ---------- */
+function renderShortcuts(counts) {
+  const box = document.getElementById("shortcuts");
+  box.textContent = "";
+  const actions = arr(S.actions);
+  for (const g of [...new Set(actions.map((a) => a.group))]) {
+    box.append(el("h2", {}, g));
+    const panel = el("div", { class: "panel" });
+    for (const a of actions.filter((x) => x.group === g)) {
+      const conflict = a.enabled && a.key && counts[sig(a)] > 1;
+      const isDefault = a.key === a.defaultKey && sortMods(a.mods).join() === "ctrl,alt,cmd";
+      const warn = conflict ? el("div", { class: "warn" }, "Same shortcut as another action. Only one of them will run.")
+        : a.system ? el("div", { class: "warn" }, "macOS also uses this shortcut.") : null;
+      panel.append(el("div", { class: "row" + (a.enabled ? "" : " off") },
+        switchEl(a.enabled, (v) => post({ type: "setKey", id: a.id, enabled: v }), "Enable " + a.name),
+        icon(a.id),
+        el("div", { class: "what" }, el("div", { class: "name" }, a.name), el("div", { class: "desc" }, a.desc), warn),
+        el("button", { class: "icon-btn" + (isDefault ? " hide" : ""), title: "Back to default",
+          onclick: () => post({ type: "resetKey", id: a.id }) }, "↺"),
+        keyChip(a.id, a.mods, a.key, a.enabled, counts)));
+    }
+    box.append(panel);
+  }
+}
+
+function renderDrag() {
+  const st = S.settings;
+  const cb = document.getElementById("dragEnabled");
+  cb.checked = !!st.dragEnabled;
+  cb.onchange = () => post({ type: "setting", name: "dragEnabled", value: cb.checked });
+  document.getElementById("dragRow").classList.toggle("off", !st.dragEnabled);
+  const ic = document.getElementById("dragIcon");
+  if (!ic.firstChild) ic.innerHTML = `<svg viewBox="0 0 40 40">${ICONS.dragSwap}</svg>`;
+  const box = document.getElementById("dragMods");
+  box.textContent = "";
+  const cur = sortMods(st.dragMods);
+  for (const m of MOD_ORDER) {
+    const on = cur.includes(m);
+    box.append(el("button", { class: "mod" + (on ? " on" : ""), title: m, "aria-pressed": on ? "true" : "false",
+      onclick: () => {
+        const next = on ? cur.filter((x) => x !== m) : [...cur, m];
+        if (next.length) post({ type: "setting", name: "dragMods", value: next });
+      } }, MOD_SYM[m]));
+  }
+}
+
+const SETTINGS = [
+  { name: "animation", label: "Move speed", desc: "Animation for keyboard moves. 0 turns it off.", min: 0, max: 500, step: 5, unit: "ms", scale: 1000 },
+  { name: "swapAnimation", label: "Swap speed", desc: "Animation for drag to swap.", min: 0, max: 600, step: 10, unit: "ms", scale: 1000 },
+  { name: "cornerRadius", label: "Window corners", desc: "Matches the outline and drag preview to macOS window corners.", min: 0, max: 40, step: 1, unit: "px" },
+  { name: "ghostScale", label: "Drag preview size", desc: "Size of the window picture while dragging.", min: 20, max: 100, step: 5, unit: "%", scale: 100 },
+];
+function renderSettings() {
+  const st = S.settings;
+  const box = document.getElementById("settings");
+  if (busy(box)) return;
+  box.textContent = "";
+  for (const def of SETTINGS) {
+    const k = def.scale || 1;
+    const shown = Math.round(st[def.name] * k * 100) / 100;
+    const range = el("input", { type: "range", min: def.min, max: def.max, step: def.step, "aria-label": def.label });
+    const num = el("input", { class: "num", type: "number", min: def.min, max: def.max, step: def.step, "aria-label": def.label });
+    range.value = shown; num.value = shown; paintRange(range);
+    const send = (v) => post({ type: "setting", name: def.name, value: Number(v) / k });
+    range.addEventListener("input", () => { num.value = range.value; paintRange(range); });
+    range.addEventListener("change", () => { range.blur(); send(range.value); });
+    num.addEventListener("change", () => { range.value = num.value; paintRange(range); num.blur(); send(num.value); });
+    box.append(el("div", { class: "row" },
+      el("div", { class: "what" }, el("div", { class: "name" }, def.label), el("div", { class: "desc" }, def.desc)),
+      el("div", { class: "ctl" }, range, num, el("span", { class: "unit" }, def.unit))));
+  }
+  box.append(el("div", { class: "row" },
+    el("div", { class: "what" }, el("div", { class: "name" }, "Open at login")),
+    switchEl(st.startAtLogin, (v) => post({ type: "setting", name: "startAtLogin", value: v }), "Open at login")));
+  box.append(el("div", { class: "row" },
+    el("div", { class: "what" }, el("div", { class: "name" }, "Menu bar icon"),
+      el("div", { class: "desc" }, "Shows ◫ in the menu bar with a link to this window.")),
+    switchEl(st.menuBarIcon, (v) => post({ type: "setting", name: "menuBarIcon", value: v }), "Menu bar icon")));
+}
+
+function renderPerms() {
+  const p = S.perms;
+  const box = document.getElementById("perms");
+  box.textContent = "";
+  for (const [key, name, why] of [["accessibility", "Accessibility", "Needed to move windows and for every shortcut."],
+                                  ["screenRecording", "Screen Recording", "Needed for window pictures while dragging and for recording."]]) {
+    const ok = !!p[key];
+    box.append(el("button", { class: "perm", title: (ok ? "Granted. " : "Not granted. ") + why + " Click to open System Settings.",
+      onclick: () => post({ type: "perm", which: key }) },
+      el("span", { class: "dot", style: `background: var(${ok ? "--ok" : "--bad"})` }), name,
+      el("span", { class: "st" }, ok ? "On" : "Grant")));
+  }
+}
+
+function rerender() {
+  if (!S) return;
+  const counts = allBindings();
+  renderShortcuts(counts);
+  renderGrid();
+  renderLayouts(counts);
+  renderDrag();
+  renderSettings();
+  renderPerms();
+}
+
+function render(state) {
+  S = state;
+  const sigNow = JSON.stringify([state.actions, state.layouts, state.screens, state.settings, state.perms]);
+  if (recording || sigNow === lastSig) return;
+  lastSig = sigNow;
+  rerender();
+  document.getElementById("ver").textContent = "Version " + state.version;
+  const credit = document.getElementById("credit");
+  credit.textContent = "";
+  credit.append(`Hermetic ${state.version} · Powered by `,
+    el("a", { href: "#", onclick: (e) => { e.preventDefault(); post({ type: "link", url: "https://www.hammerspoon.org" }); } }, "Hammerspoon"),
+    ` ${state.hsVersion}`);
+}
+window.render = render;
+
+document.getElementById("resetAll").addEventListener("click", () => post({ type: "resetAll" }));
+/* window chrome: close button and dragging by the top strip / sidebar header */
+document.getElementById("closeBtn").addEventListener("click", () => post({ type: "close" }));
+document.getElementById("closeBtn").addEventListener("mousedown", (e) => e.stopPropagation());
+let dragFrom = null;
+document.querySelectorAll("[data-drag]").forEach((d) => d.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  dragFrom = { x: e.screenX, y: e.screenY };
+  post({ type: "dragStart" });
+  e.preventDefault();
+}));
+window.addEventListener("mousemove", (e) => {
+  if (!dragFrom) return;
+  if (!(e.buttons & 1)) { dragFrom = null; return; }
+  post({ type: "dragMove", dx: e.screenX - dragFrom.x, dy: e.screenY - dragFrom.y });
+});
+window.addEventListener("mouseup", () => { dragFrom = null; });
+document.addEventListener("keydown", (e) => {
+  if (!recording && e.key === "Escape" && !["INPUT", "SELECT"].includes(document.activeElement.tagName)) post({ type: "close" });
+});
+
+post({ type: "ready" });
+</script>
+</body>
+</html>

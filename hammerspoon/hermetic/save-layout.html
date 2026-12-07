@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Save layout</title>
+<style>
+  :root { --bg: #f5f5f4; --panel: #fff; --text: #1c1c1a; --muted: #6b6b66; --line: #e4e4e0; --chip: #f0f0ed;
+    --purple: #7c3aed; --screen: #f4f1fd; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1b1a; --panel: #232322; --text: #ededea; --muted: #9a9a94; --line: #323230; --chip: #2a2a28;
+      --purple: #8b5cf6; --screen: #141022; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); height: 100%;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+  form { display: flex; flex-direction: column; gap: 16px; padding: 20px; height: 100%; }
+  h1 { font-size: 16px; margin: 0; }
+  .sub { color: var(--muted); margin: 2px 0 0; font-size: 12px; }
+  label.f { display: block; font-weight: 600; margin-bottom: 6px; }
+  select { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 10px; font: 600 13px -apple-system, system-ui; }
+  [hidden] { display: none !important; }
+  input[type=text] { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; font: 600 14px -apple-system, system-ui; -webkit-user-select: text; user-select: text; }
+  input[type=text]:focus { outline: 2px solid var(--purple); outline-offset: 0; border-color: transparent; }
+  .screen { background: var(--screen); border: 2px solid var(--line); border-radius: 8px; position: relative; max-height: 130px; }
+  .cells { position: absolute; inset: 0; display: grid; gap: 3px; padding: 4px; }
+  .ghost { border: 1px dashed var(--line); border-radius: 3px; }
+  .item { border-radius: 4px; color: var(--text); background: color-mix(in srgb, var(--purple) 30%, transparent);
+    border: 1px solid color-mix(in srgb, var(--purple) 60%, transparent); font-size: 10px; font-weight: 700; display: flex; align-items: center;
+    justify-content: center; text-align: center; overflow: hidden; padding: 2px; line-height: 1.15; }
+  .chip { display: inline-flex; min-width: 130px; justify-content: center; background: var(--chip); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font: 600 13px -apple-system, system-ui; cursor: pointer; }
+  .chip.rec { border-color: var(--purple); color: var(--purple); }
+  .chip.empty { color: var(--muted); font-weight: 500; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .hintk { color: var(--muted); font-size: 12px; }
+  .displays { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .displays label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); cursor: pointer; }
+  .displays label:first-child { border-top: 0; font-weight: 600; }
+  .displays label.dis { opacity: .45; cursor: default; }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--purple); margin: 0; }
+  .actions { margin-top: auto; display: flex; justify-content: flex-end; gap: 8px; }
+  .btn { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 16px;
+    font: 600 13px -apple-system, system-ui; cursor: pointer; }
+  .btn.primary { background: var(--purple); border-color: var(--purple); color: #fff; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="off">
+  <div>
+    <h1>Save layout</h1>
+    <p class="sub" id="from"></p>
+  </div>
+  <div class="screen" id="preview"><div class="cells" id="cells"></div></div>
+  <div>
+    <label class="f" for="target">Save as</label>
+    <select id="target"></select>
+  </div>
+  <div id="nameBlock">
+    <label class="f" for="name">Name</label>
+    <input type="text" id="name">
+  </div>
+  <div id="keyBlock">
+    <label class="f">Shortcut</label>
+    <div class="row"><button type="button" class="chip" id="key"></button><span class="hintk">Click to change. Delete clears it.</span></div>
+  </div>
+  <div>
+    <label class="f">Displays</label>
+    <div class="displays" id="displays"></div>
+  </div>
+  <div class="actions">
+    <button type="button" class="btn" id="cancel">Cancel</button>
+    <button type="submit" class="btn primary">Save layout</button>
+  </div>
+</form>
+<script>
+const D = __DATA__;
+const post = (m) => window.webkit.messageHandlers.hermeticModal.postMessage(m);
+const arr = (x) => Array.isArray(x) ? x : (x && typeof x === "object" ? Object.values(x) : []);
+const MOD_ORDER = ["ctrl", "alt", "shift", "cmd"], MOD_SYM = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
+const KEY_LABEL = { up: "↑", down: "↓", left: "←", right: "→", space: "Space", return: "↩", tab: "⇥" };
+const CODE_KEY = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Space: "space",
+  Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]",
+  Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`" };
+let mods = arr(D.mods), key = D.key || "", recording = false;
+
+document.getElementById("from").textContent = `Windows on ${D.source}, on a ${D.cols} × ${D.rows} grid.`;
+const name = document.getElementById("name");
+name.value = D.name;
+setTimeout(() => { name.focus(); name.select(); }, 50);
+
+// preview
+const cells = document.getElementById("cells");
+const pv = document.getElementById("preview");
+pv.style.aspectRatio = D.cols >= 6 ? "32 / 9" : "16 / 10";
+Object.assign(cells.style, { gridTemplateColumns: `repeat(${D.cols}, 1fr)`, gridTemplateRows: `repeat(${D.rows}, 1fr)` });
+for (let r = 0; r < D.rows; r++) for (let c = 0; c < D.cols; c++) {
+  const g = document.createElement("div"); g.className = "ghost"; g.style.gridArea = `${r + 1} / ${c + 1}`; cells.append(g);
+}
+const color = (n) => { let h = 0; for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${(h + 250) % 360} 55% 52%)`; };
+for (const it of arr(D.items)) {
+  const a = arr(it.area), d = document.createElement("div");
+  d.className = "item"; d.textContent = it.app;
+  d.style.gridArea = `${a[1] + 1} / ${a[0] + 1} / span ${a[3]} / span ${a[2]}`;
+  cells.append(d);
+}
+
+// shortcut
+const chip = document.getElementById("key");
+function paintKey() {
+  chip.className = "chip" + (recording ? " rec" : "") + (!key && !recording ? " empty" : "");
+  chip.textContent = recording ? "Press keys…" : key ? MOD_ORDER.filter((m) => mods.includes(m)).map((m) => MOD_SYM[m]).join("") + " " + (KEY_LABEL[key] || key.toUpperCase()) : "Not set";
+}
+chip.addEventListener("click", () => { recording = true; post({ type: "recordStart" }); paintKey(); });
+document.addEventListener("keydown", (e) => {
+  if (recording) {
+    e.preventDefault(); e.stopPropagation();
+    if (["Control", "Alt", "Shift", "Meta", "CapsLock", "Fn"].includes(e.key)) return;
+    const m = [];
+    if (e.ctrlKey) m.push("ctrl"); if (e.altKey) m.push("alt"); if (e.shiftKey) m.push("shift"); if (e.metaKey) m.push("cmd");
+    if (e.code === "Escape" && !m.length) { recording = false; return paintKey(); }
+    if ((e.code === "Backspace" || e.code === "Delete") && !m.length) { key = ""; recording = false; return paintKey(); }
+    let k = CODE_KEY[e.code], x;
+    if (!k && (x = e.code.match(/^Key([A-Z])$/))) k = x[1].toLowerCase();
+    if (!k && (x = e.code.match(/^Digit(\d)$/))) k = x[1];
+    if (!k && (x = e.code.match(/^(F\d{1,2})$/))) k = x[1].toLowerCase();
+    if (!k) return;
+    mods = m; key = k; recording = false; paintKey();
+    return;
+  }
+  if (e.key === "Escape") post({ type: "cancel" });
+}, true);
+paintKey();
+
+// displays
+const box = document.getElementById("displays");
+const all = document.createElement("input"); all.type = "checkbox"; all.checked = true;
+const allL = document.createElement("label"); allL.append(all, "All Displays"); box.append(allL);
+const boxes = arr(D.screens).map((s) => {
+  const c = document.createElement("input"); c.type = "checkbox"; c.value = s; c.checked = s === D.source;
+  const l = document.createElement("label"); l.append(c, s); box.append(l);
+  return { c, l };
+});
+function paintDisplays() { boxes.forEach(({ c, l }) => { c.disabled = all.checked; l.classList.toggle("dis", all.checked); }); }
+all.addEventListener("change", paintDisplays);
+paintDisplays();
+
+// new layout, or a variation of an existing one (for these displays)
+const target = document.getElementById("target");
+target.append(new Option("New layout", ""));
+for (const L of arr(D.layouts)) target.append(new Option(`Variation of “${L.name}”`, L.id));
+function paintTarget() {
+  const isVar = target.value !== "";
+  document.getElementById("nameBlock").hidden = isVar;
+  document.getElementById("keyBlock").hidden = isVar;
+  if (isVar && all.checked) { all.checked = false; paintDisplays(); }
+}
+target.addEventListener("change", paintTarget);
+paintTarget();
+
+document.getElementById("cancel").addEventListener("click", () => post({ type: "cancel" }));
+document.getElementById("f").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const monitors = all.checked ? ["all"] : boxes.filter((b) => b.c.checked).map((b) => b.c.value);
+  post({ type: "save", target: target.value, name: name.value.trim(), monitors: monitors.length ? monitors : ["all"], mods, key });
+});
+</script>
+</body>
+</html>
