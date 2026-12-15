@@ -14,7 +14,7 @@ hs.closeConsole()
 hs.hotkey.setLogLevel("warning") -- no "Enabled hotkey" lines on every rebind
 hs.window.filter.setLogLevel("nothing")
 
-local VERSION = "1.0"
+local VERSION = "1.1"
 local SETTINGS_KEY = "hermetic.v1"
 local HYPER = { "ctrl", "alt", "cmd" }
 
@@ -34,34 +34,12 @@ local DEFAULTS = {
   -- ⌃⌥⌘N: open a new window of an app, or run a command in a new Terminal window.
   newWindow = { kind = "app", bundleID = "com.apple.Terminal", appName = "Terminal", command = "" },
   keys = {},             -- action id -> { mods, key, enabled }
-  -- Saved layouts. A layout has one shortcut and one or more variations, each for some displays
-  -- ("all" = any display) with its own grid. Each item is one window slot: a grid area {c, r, w, h} (0-based) on the layout's grid.
+  -- Saved layouts (none built in: make them in the app with ⌃⌥⌘= or Saved Layouts). A layout has
+  -- one shortcut and one or more variations, each for some displays ("all" = any display) with its
+  -- own grid. Each item is one window slot: a grid area {c, r, w, h} (0-based) on the layout's grid.
   -- An app's windows fill its slots front window first; if it has fewer windows than slots,
   -- they share the area the slots cover.
-  layouts = {
-    { id = "L1", name = "Slack + Chrome + Terminals", mods = { "ctrl", "alt", "cmd" }, key = "1", minimizeOthers = true,
-      variants = { { id = "V1", monitors = { "Odyssey G93SD" }, cols = 8, rows = 2, items = {
-        { app = "Slack", bundleID = "com.tinyspeck.slackmacgap", area = { 0, 0, 2, 2 } },
-        { app = "Google Chrome", bundleID = "com.google.Chrome", area = { 2, 0, 3, 2 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 5, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 5, 1, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 6, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 6, 1, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 7, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 7, 1, 1, 1 } },
-      } } } },
-    { id = "L2", name = "Terminal Grid", mods = { "ctrl", "alt", "cmd" }, key = "2", minimizeOthers = true,
-      variants = { { id = "V2", monitors = { "Odyssey G93SD" }, cols = 8, rows = 2, items = {
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 7, 0, 1, 2 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 0, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 1, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 2, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 3, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 4, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 5, 0, 1, 1 } },
-        { app = "Terminal", bundleID = "com.apple.Terminal", area = { 6, 0, 1, 1 } },
-      } } } },
-  },
+  layouts = {},
 }
 
 local function copy(t)
@@ -153,12 +131,10 @@ local function place(win, u, screen, duration)
   return rect
 end
 
--- Grid for a screen: per-monitor settings, else 8x2 on the Odyssey ultrawide and 4x2 elsewhere.
+-- Grid for a screen: its per-monitor settings, else 4 x 2.
 local function gridFor(screen)
-  local name = screen:name() or ""
-  local m = CFG.monitors[name] or {}
-  local cols = m.cols or (name:find("Odyssey", 1, true) and 8 or 4)
-  return cols, m.rows or 2
+  local m = CFG.monitors[screen:name() or ""] or {}
+  return m.cols or 4, m.rows or 2
 end
 local function colsFor(screen) return (gridFor(screen)) end
 
@@ -1211,6 +1187,53 @@ local function notify(title, body)
   end
 end
 
+-- Export and import settings ---------------------------------------------------------------------
+-- One JSON file with everything you set: shortcuts, layouts, grids per monitor, look and feel.
+-- Import replaces the current settings with the file's (anything the file leaves out goes back to
+-- its default) and reloads the engine.
+local EXPORT_SKIP = { knownScreens = true } -- this Mac's monitor sizes, relearned on the next one
+local function exportJSON()
+  local out = {}
+  for k, v in pairs(CFG) do if DEFAULTS[k] ~= nil and not EXPORT_SKIP[k] then out[k] = copy(v) end end
+  return hs.json.encode({ hermetic = VERSION, exported = os.date("!%Y-%m-%dT%H:%M:%SZ"), settings = out }, true)
+end
+
+local function exportSettings(path)
+  if type(path) ~= "string" or path == "" then
+    path = os.getenv("HOME") .. "/Downloads/hermetic-settings-" .. os.date("%Y-%m-%d") .. ".json"
+  end
+  local f, err = io.open(path, "w")
+  if not f then return notify("Couldn't export settings", tostring(err)) end
+  f:write(exportJSON()); f:close()
+  hs.task.new("/usr/bin/open", nil, { "-R", path }):start()
+  notify("Settings exported", path:gsub("^" .. os.getenv("HOME"), "~"))
+end
+
+local function importSettings(path)
+  if type(path) ~= "string" or path == "" then
+    hs.focus()
+    local picked = hs.dialog.chooseFileOrFolder("Import Hermetic settings", os.getenv("HOME") .. "/Downloads", true, false, false, { "json" })
+    path = picked and (picked["1"] or picked[1])
+    if not path then return end
+  end
+  local f = io.open(path, "r")
+  local raw = f and f:read("a")
+  if f then f:close() end
+  local ok, data = pcall(hs.json.decode, raw or "")
+  if not ok or type(data) ~= "table" then return notify("Couldn't import settings", "That file isn't valid JSON.") end
+  local src = type(data.settings) == "table" and data.settings or data -- a bare settings table works too
+  local new, n = copy(DEFAULTS), 0
+  for k, v in pairs(src) do
+    if DEFAULTS[k] ~= nil and not EXPORT_SKIP[k] and type(v) == type(DEFAULTS[k]) then new[k] = copy(v); n = n + 1 end
+  end
+  if n == 0 then return notify("Couldn't import settings", "No Hermetic settings found in that file.") end
+  new.knownScreens = CFG.knownScreens
+  CFG = new
+  save()
+  notify("Settings imported", "Hermetic is reloading with them.")
+  hs.timer.doAfter(0.5, hs.reload) -- reload runs the usual migrations and rebinds everything
+end
+
 local lastMissing = nil
 local function updateMenuIcon()
   local miss = missingPerms()
@@ -1292,9 +1315,8 @@ local function uiState()
   table.sort(off)
   for _, name in ipairs(off) do
     local m, k = CFG.monitors[name] or {}, CFG.knownScreens[name]
-    local wide = name:find("Odyssey", 1, true) ~= nil
-    screens[#screens + 1] = { name = name, cols = m.cols or (wide and 8 or 4), rows = m.rows or 2, gap = m.gap or CFG.gap,
-      w = k and k.w or (wide and 3840 or 1600), h = k and k.h or (wide and 1080 or 1000), connected = false,
+    screens[#screens + 1] = { name = name, cols = m.cols or 4, rows = m.rows or 2, gap = m.gap or CFG.gap,
+      w = k and k.w or 1600, h = k and k.h or 1000, connected = false,
       builtin = name:find("Built%-in") ~= nil }
   end
   local layouts = {}
@@ -1429,6 +1451,8 @@ local function onMessage(msg)
       hs.screenRecordingState(true)
       hs.urlevent.openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
     end
+  elseif m.type == "exportSettings" then exportSettings(m.path)
+  elseif m.type == "importSettings" then importSettings(m.path)
   elseif m.type == "resetAll" then
     CFG = copy(DEFAULTS)
     save(); applyGlobals(); applyMenuBar(); applyDragSwap(); bindAll(); push()
@@ -1599,6 +1623,7 @@ WM = Hermetic -- older checks
 
 -- Bridge for the native Hermetic.app (talks to us through the `hs` CLI).
 Hermetic.stateJSON = function() return hs.json.encode(uiState()) end
+Hermetic.exportJSON = exportJSON
 local recordGuard = nil
 Hermetic.msg64 = function(b64)
   local ok, t = pcall(hs.json.decode, hs.base64.decode(b64))

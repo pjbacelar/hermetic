@@ -34,10 +34,17 @@ Hermetic only exists because of [Hammerspoon](https://github.com/Hammerspoon/ham
 
 ## What it does
 
-Each monitor gets a grid (8 x 2 on my ultrawide, 4 x 2 everywhere else, all editable). Everything snaps to it. Every shortcut is ⌃⌥⌘ plus a key.
+Each monitor gets a grid (4 x 2 to start, editable per monitor; I run 8 x 2 on my ultrawide). Everything snaps to it. Every shortcut is ⌃⌥⌘ plus a key.
 
 ### Layouts, one shortcut each
-⌃⌥⌘1 puts Slack on the left, Chrome in the middle and every Terminal on the right. ⌃⌥⌘2 is a terminal grid. Layouts only arrange windows that are already open, they never launch anything.
+Hermetic doesn't ship any layouts, you make your own (see [Save your own layouts](#save-your-own-layouts)). A few that work well:
+
+- **Chat, browser, terminals:** chat app on the left quarter, browser in the middle half, every terminal stacked on the right.
+- **Wall of agents:** one terminal per column, two rows, so eight agents fit on an 8 x 2 grid.
+- **Editor and preview:** editor wide on the left, docs on top right, the running app below it.
+- **Meeting:** call window on the left half, notes on the right half, everything else minimized.
+
+Layouts only arrange windows that are already open, they never launch anything.
 
 ![Terminal grid layout and back](docs/media/terminal-grid.gif)
 
@@ -47,6 +54,9 @@ Arrows move a window one column at a time (past the edge, it hops to the next ro
 ![Moving a window across the grid](docs/media/move.gif)
 
 ![Taller, row, wider and narrower](docs/media/resize.gif)
+
+### Make room for wide windows
+Some windows can't get as narrow as a column. Hermetic notices (it asks for a size and looks at what macOS actually gave the window), widens that column just enough, and splits what's left evenly between the other columns. Four columns are 25% each; if a window in column 3 needs 30%, column 3 gets 30% and the other three get 70% / 3. When that window closes or minimizes, the columns even out again. On by default, switch it off in Windows > Columns.
 
 ### Centre, cycle width
 ⌃⌥⌘ Space centres the window at half width. Every press grows it a column on each side up to full width, then shrinks it down to a quarter and back.
@@ -68,6 +78,9 @@ Like how things look? ⌃⌥⌘= saves the windows on this screen as a new layou
 
 ![Save the current windows as a layout](docs/media/save-layout.gif)
 
+### Back up and move your settings
+Windows > Settings File exports everything you set (shortcuts, layouts, grids, look and feel) as one JSON file, and imports it back on another Mac. Share a layout with a friend the same way.
+
 ### Screenshot or record one window
 ⌃⌥⌘S and ⌃⌥⌘R outline the window under the pointer. Click to grab a picture of just that window (saved where macOS saves screenshots, and copied to the clipboard) or to record just that window. Press ⌃⌥⌘R again to stop; the movie lands in `~/Movies/Hermetic` and opens in QuickTime Player.
 
@@ -85,11 +98,24 @@ The menu bar menu has your layouts, recording, screenshots and settings. It turn
 
 ## Requirements
 
-- macOS 14 or later, Apple silicon (`app/build.sh` builds for arm64; the engine itself is plain Hammerspoon Lua)
-- Xcode Command Line Tools to build the app (`xcode-select --install`). Full Xcode is not needed.
+- macOS 14 or later, Apple silicon or Intel
+- To build from source: Xcode Command Line Tools (`xcode-select --install`). Full Xcode is not needed.
 - Hammerspoon needs **Accessibility** (to move windows and run shortcuts) and **Screen Recording** (for the drag preview, screenshots and recording)
 
 ## Install
+
+### Download
+
+1. Get `Hermetic-<version>.zip` from [Releases](https://github.com/pjbacelar/hermetic/releases/latest), unzip it and move Hermetic.app to Applications.
+2. Open it. The app isn't notarized by Apple (it's a free side project), so the first time macOS says it can't verify it. Go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. Or, in Terminal:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Hermetic.app
+   ```
+3. Grant Hammerspoon **Accessibility** and **Screen Recording** (the Permissions page walks you through it).
+
+The app checks GitHub Releases for new versions (Updates page) and links to the download.
+
+### From source
 
 ```sh
 git clone https://github.com/pjbacelar/hermetic.git
@@ -128,19 +154,14 @@ All of them can be changed or turned off in the app.
 | ⌃⌥⌘ S | Screenshot a window | Hover to outline a window, click to save a picture of just it and copy it to the clipboard. |
 | ⌃⌥⌘ + drag | Swap windows | Drag a window onto another to swap position and size. |
 
-Default layouts (set up for my Odyssey ultrawide on an 8 x 2 grid, edit or delete them in the app):
-
-| Shortcut | Layout |
-|---|---|
-| ⌃⌥⌘ 1 | Slack + Chrome + Terminals: Slack on the left, Chrome in the middle, all Terminal windows on the right |
-| ⌃⌥⌘ 2 | Terminal Grid: front Terminal window in the last column, the other Terminal windows tiled across the top row |
+Layouts get the next free ⌃⌥⌘ digit when you save them.
 
 ## Make it yours
 
 Some things you might want to change, and where they live (or just ask your AI to do it):
 
-- **Grid per monitor:** settings app > Grid, or `DEFAULTS.monitors` at the top of `hammerspoon/init.lua`. The built-in default is 8 columns on any monitor whose name contains "Odyssey", 4 everywhere else.
-- **Default layouts:** `DEFAULTS.layouts` in `init.lua`. Each layout has variations per display, each a list of app slots on a grid.
+- **Grid per monitor:** settings app > Grid. Unset monitors get 4 x 2 (`gridFor` in `hammerspoon/init.lua`).
+- **Layouts:** settings app > Saved Layouts, or ⌃⌥⌘=. Each layout has variations per display, each a list of app slots on a grid. They live in your settings, so Export carries them to another Mac.
 - **Shortcuts:** settings app > Windows. Stored in `hs.settings` under `hermetic.v1`.
 - **New behaviour:** add an entry to the `ACTIONS` table in `init.lua` (id, name, key, fn) and it shows up in the settings app with an editable shortcut.
 
@@ -171,9 +192,10 @@ App changes: edit `app/Hermetic.swift`, then rebuild:
 ```sh
 app/build.sh            # builds app/build/Hermetic.app
 app/build.sh install    # builds, quits the running app and installs to /Applications
+app/build.sh zip        # builds app/build/Hermetic-<version>.zip for a GitHub release
 ```
 
-The build uses `swiftc` from the Command Line Tools and ad-hoc signs the bundle. No Xcode project.
+The build uses `swiftc` from the Command Line Tools, makes a universal binary (Apple silicon and Intel) and ad-hoc signs the bundle. No Xcode project.
 
 ```
 hermetic/
@@ -194,7 +216,8 @@ hermetic/
 ## Status and limitations
 
 - Personal project. It works on my machines, expect rough edges elsewhere. Issues and PRs welcome, but honestly, forking it and bending it to your setup is the intended use.
-- The Updates page in the app is a placeholder. It doesn't check for or install anything yet.
+- The app isn't notarized, so macOS asks once before opening it (see [Install](#install)).
+- Updates checks GitHub Releases and links to the download. It doesn't install updates by itself.
 - Layouts only arrange windows that are already open. They never launch apps or open new windows.
 - The demo footage was filmed in a macOS VM with a fake team, fake terminals and a throwaway Slack workspace. No real work was harmed.
 

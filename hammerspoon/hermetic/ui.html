@@ -248,6 +248,8 @@
 
   <footer>
     <span id="credit"></span>
+    <button class="btn" id="importSettings" title="Replace your settings with a JSON file">Import…</button>
+    <button class="btn" id="exportSettings" title="Save your settings to Downloads as JSON">Export</button>
     <button class="btn danger" id="resetAll">Reset to defaults</button>
   </footer>
   </main>
@@ -670,6 +672,8 @@ function render(state) {
 window.render = render;
 
 document.getElementById("resetAll").addEventListener("click", () => post({ type: "resetAll" }));
+document.getElementById("exportSettings").addEventListener("click", () => post({ type: "exportSettings" }));
+document.getElementById("importSettings").addEventListener("click", () => post({ type: "importSettings" }));
 /* window chrome: close button and dragging by the top strip / sidebar header */
 document.getElementById("closeBtn").addEventListener("click", () => post({ type: "close" }));
 document.getElementById("closeBtn").addEventListener("mousedown", (e) => e.stopPropagation());

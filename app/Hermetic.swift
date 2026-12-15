@@ -5,6 +5,7 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Bridge
 
@@ -876,7 +877,13 @@ struct LayoutsPage: View {
                 }
                 Section("Layouts") {
                     let all = store.state?.layouts ?? []
-                    if all.isEmpty { Text("No saved layouts yet.").foregroundStyle(.secondary) }
+                    if all.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("No saved layouts yet.")
+                            Text("Some ideas: chat on the left, browser in the middle, terminals stacked on the right. One terminal per column for a wall of agents. Editor wide on the left, docs and preview on the right.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     ForEach(all) { L in LayoutRow(layout: L) { path.append(L.id) } }
                 }
             }
@@ -1355,9 +1362,44 @@ struct WindowsPage: View {
                 .onAppear {
                     anim = s.animation * 1000; swap = s.swapAnimation * 1000; corners = s.cornerRadius; ghost = s.ghostScale * 100
                 }
+
+                Section("Settings File") {
+                    LabeledContent {
+                        HStack {
+                            Button("Import…") { importSettings() }
+                            Button("Export…") { exportSettings() }
+                        }
+                    } label: {
+                        Text("Back up or move your settings")
+                        Text("Shortcuts, layouts, grids and look and feel in one JSON file. Importing replaces what you have now.")
+                    }
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func exportSettings() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "hermetic-settings-\(Date().formatted(.iso8601.year().month().day())).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        store.send(["type": "exportSettings", "path": url.path], refreshAfter: false)
+    }
+
+    private func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let alert = NSAlert()
+        alert.messageText = "Replace your settings with \(url.lastPathComponent)?"
+        alert.informativeText = "Your shortcuts, layouts and grids will be replaced. Export first if you want to keep them."
+        alert.addButton(withTitle: "Import")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        store.send(["type": "importSettings", "path": url.path])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { store.refresh() } // the engine reloads
     }
 
     private func slider(_ title: String, _ desc: String, _ v: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double,
@@ -1415,14 +1457,45 @@ struct PermissionsPage: View {
 struct UpdatesPage: View {
     @EnvironmentObject var store: Store
     @AppStorage("autoCheck") private var autoCheck = true
-    @AppStorage("autoInstall") private var autoInstall = false
-    @AppStorage("betas") private var betas = false
     @AppStorage("lastChecked") private var lastChecked: Double = 0
     @State private var checking = false
+    @State private var latest: String? = nil
+    @State private var failed = false
+
+    private static let releases = URL(string: "https://github.com/pjbacelar/hermetic/releases/latest")!
+    private static let api = URL(string: "https://api.github.com/repos/pjbacelar/hermetic/releases/latest")!
+    private var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0" }
+    private var newer: Bool { latest.map { $0.compare(current, options: .numeric) == .orderedDescending } ?? false }
 
     private let notes: [(String, String, [String])] = [
+        ("1.1", "15 Dec 2026", ["Make room for wide windows: columns widen for windows that can't get as narrow as a column",
+                                "Export and import your settings as a JSON file", "No built-in layouts: save your own",
+                                "Ready-built app on GitHub Releases, Apple silicon and Intel", "Check for updates looks at GitHub Releases"]),
         ("1.0", "16 Nov 2026", ["Native settings app", "Saved layouts per display", "Record a window", "Drag to swap with live preview"]),
     ]
+
+    private var status: String {
+        if checking { return "Checking for updates…" }
+        if failed { return "Couldn't reach GitHub. Try again later." }
+        if newer, let latest { return "Version \(latest) is available." }
+        if latest != nil { return "Hermetic is up to date." }
+        return "Version \(current)"
+    }
+
+    private func check() {
+        checking = true
+        var req = URLRequest(url: Self.api, timeoutInterval: 15)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let tag = (json?["tag_name"] as? String).map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }
+            DispatchQueue.main.async {
+                checking = false
+                failed = tag == nil
+                if let tag { latest = tag; lastChecked = Date().timeIntervalSince1970 }
+            }
+        }.resume()
+    }
 
     var body: some View {
         Form {
@@ -1431,28 +1504,26 @@ struct UpdatesPage: View {
                 HStack(spacing: 12) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Hermetic \(store.state?.version ?? "1.0")").font(.headline)
-                        Text(checking ? "Checking for updates…" : "Hermetic is up to date.").foregroundStyle(.secondary)
+                        Text("Hermetic \(current)").font(.headline)
+                        Text(status).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if checking { ProgressView().controlSize(.small) }
-                    Button("Check for Updates") {
-                        checking = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                            checking = false
-                            lastChecked = Date().timeIntervalSince1970
-                        }
+                    if newer {
+                        Button("Download") { NSWorkspace.shared.open(Self.releases) }.buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Check for Updates") { check() }.disabled(checking)
                     }
-                    .disabled(checking)
                 }
                 LabeledContent("Last checked", value: lastChecked == 0 ? "Never"
                     : Date(timeIntervalSince1970: lastChecked).formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("Engine", value: "Hammerspoon \(store.state?.hsVersion ?? "")")
             }
-            Section("Automatic Updates") {
-                Toggle("Check for updates automatically", isOn: $autoCheck)
-                Toggle("Download and install updates", isOn: $autoInstall).disabled(!autoCheck)
-                Toggle("Include beta versions", isOn: $betas)
+            Section {
+                Toggle(isOn: $autoCheck) {
+                    Text("Check for updates automatically")
+                    Text("Once a day, when this page opens. Updates are downloads from GitHub Releases.")
+                }
             }
             Section("What's New") {
                 ForEach(notes, id: \.0) { v, date, items in
@@ -1470,6 +1541,7 @@ struct UpdatesPage: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { if autoCheck && Date().timeIntervalSince1970 - lastChecked > 86_400 { check() } }
     }
 }
 
