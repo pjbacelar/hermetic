@@ -166,14 +166,15 @@ struct NewWindow: Decodable, Equatable {
 
 struct Settings: Decodable {
     var animation, swapAnimation, cornerRadius, ghostScale: Double
-    var startAtLogin, menuBarIcon, dragEnabled: Bool; var dragMods: [String]
+    var startAtLogin, menuBarIcon, fitMinWidths, dragEnabled: Bool; var dragMods: [String]
     var newWindow = NewWindow()
-    enum K: String, CodingKey { case animation, swapAnimation, cornerRadius, ghostScale, startAtLogin, menuBarIcon, dragEnabled, dragMods, newWindow }
+    enum K: String, CodingKey { case animation, swapAnimation, cornerRadius, ghostScale, startAtLogin, menuBarIcon, fitMinWidths, dragEnabled, dragMods, newWindow }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         animation = c.num(.animation, 0.075); swapAnimation = c.num(.swapAnimation, 0.18)
         cornerRadius = c.num(.cornerRadius, 16); ghostScale = c.num(.ghostScale, 0.5)
         startAtLogin = c.bool(.startAtLogin, true); menuBarIcon = c.bool(.menuBarIcon, true)
+        fitMinWidths = c.bool(.fitMinWidths, true)
         dragEnabled = c.bool(.dragEnabled, true); dragMods = c.strings(.dragMods)
         newWindow = (try? c.decode(NewWindow.self, forKey: .newWindow)) ?? NewWindow()
     }
@@ -1332,6 +1333,13 @@ struct WindowsPage: View {
                     }
                     .onHover { hoverDrag = $0 }
                 } header: { Text("Mouse") }
+
+                Section("Columns") {
+                    Toggle(isOn: Binding(get: { s.fitMinWidths }, set: { store.send(["type": "setting", "name": "fitMinWidths", "value": $0]) })) {
+                        Text("Make room for wide windows")
+                        Text("When a window can't get as narrow as its column, that column widens to fit it and the other columns share what's left.")
+                    }
+                }
 
                 Section("Look and Feel") {
                     slider("Move speed", "Animation for keyboard moves. 0 turns it off.", $anim, 0...500, 5, "ms", "animation", 1000)

@@ -617,6 +617,10 @@ function renderSettings() {
       el("div", { class: "ctl" }, range, num, el("span", { class: "unit" }, def.unit))));
   }
   box.append(el("div", { class: "row" },
+    el("div", { class: "what" }, el("div", { class: "name" }, "Make room for wide windows"),
+      el("div", { class: "desc" }, "When a window can't get as narrow as its column, that column widens to fit it and the other columns share what's left.")),
+    switchEl(st.fitMinWidths !== false, (v) => post({ type: "setting", name: "fitMinWidths", value: v }), "Make room for wide windows")));
+  box.append(el("div", { class: "row" },
     el("div", { class: "what" }, el("div", { class: "name" }, "Open at login")),
     switchEl(st.startAtLogin, (v) => post({ type: "setting", name: "startAtLogin", value: v }), "Open at login")));
   box.append(el("div", { class: "row" },

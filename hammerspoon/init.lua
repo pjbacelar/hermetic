@@ -25,6 +25,7 @@ local DEFAULTS = {
   swapAnimation = 0.18,  -- s, drag-to-swap
   cornerRadius = 16,     -- px, macOS window corners (drag outline + preview)
   ghostScale = 0.5,      -- drag preview size
+  fitMinWidths = true,   -- widen columns for windows that can't get as narrow as a column
   monitors = {},         -- screen name -> { cols, rows, gap }; unset values use the defaults below
   knownScreens = {},     -- screen name -> { w, h }: every monitor seen, so disconnected ones still show
   startAtLogin = true,
@@ -123,15 +124,16 @@ local function applyGlobals()
 end
 applyGlobals()
 
-local state = {} -- per-window: last cell placement (for ⌃⌥⌘N bookkeeping)
-
 -- Geometry -------------------------------------------------------------------------------------
--- Place a window at fractional (fx, fy, fw, fh) of `screen`'s usable area, with gaps.
-local function place(win, u, screen, duration)
-  screen = screen or win:screen()
-  local s = screen:frame()
+local function gapFor(screen)
   local m = CFG.monitors[screen:name() or ""] or {}
-  local GAP = m.gap or CFG.gap
+  return m.gap or CFG.gap
+end
+
+-- The frame for fractional (fx, fy, fw, fh) of `screen`'s usable area, with gaps.
+local function rectFor(u, screen)
+  local s = screen:frame()
+  local GAP = gapFor(screen)
   local fx, fy, fw, fh = u[1], u[2], u[3], u[4]
   local x1, x2 = s.x + s.w * fx, s.x + s.w * (fx + fw)
   local y1, y2 = s.y + s.h * fy, s.y + s.h * (fy + fh)
@@ -139,7 +141,13 @@ local function place(win, u, screen, duration)
   local r = (fx + fw >= 0.999) and GAP or GAP / 2
   local t = (fy <= 0.001) and GAP or GAP / 2
   local b = (fy + fh >= 0.999) and GAP or GAP / 2
-  local rect = hs.geometry.rect(x1 + l, y1 + t, (x2 - x1) - l - r, (y2 - y1) - t - b)
+  return hs.geometry.rect(x1 + l, y1 + t, (x2 - x1) - l - r, (y2 - y1) - t - b)
+end
+
+-- Place a window at fractional (fx, fy, fw, fh) of `screen`'s usable area, with gaps.
+local function place(win, u, screen, duration)
+  screen = screen or win:screen()
+  local rect = rectFor(u, screen)
   if win:isMinimized() then win:unminimize() end
   win:setFrame(rect, duration)
   return rect
@@ -164,8 +172,227 @@ local function span(a, b)
   return { c1 / 8, r1 / 2, (c2 - c1 + 1) / 8, (r2 - r1 + 1) / 2 }
 end
 
+-- Fit minimum widths ---------------------------------------------------------------------------
+-- Some windows can't get as narrow as a column. With CFG.fitMinWidths on, Hermetic learns each
+-- window's minimum width (it asks for a size and looks at what macOS gave it), widens the columns
+-- that window sits in just enough, and splits the rest of the screen evenly between the other
+-- columns. Every window Hermetic placed on that grid then moves to the new column edges.
+-- Example: 4 columns are 25% each; a window in column 3 needs 30%, so column 3 gets 30% and the
+-- other three get 70% / 3 each. Columns are shared by every row of the grid.
+local slots = {}     -- window id -> { screen, cols, rows, c, w, r, h, frame, token, pending }
+local minWidth = {}  -- window id -> px: the narrowest frame macOS let it have
+local lastEdges = {} -- "screen|cols|rows" -> column edges (fractions) used by the last reflow
+local slotToken = 0
+
+local function near(a, b, tol)
+  return math.abs(a.x - b.x) <= tol and math.abs(a.y - b.y) <= tol
+    and math.abs(a.w - b.w) <= tol and math.abs(a.h - b.h) <= tol
+end
+local function gridKey(name, cols, rows) return name .. "|" .. cols .. "|" .. rows end
+local function uniformEdges(cols)
+  local e = {}
+  for i = 0, cols do e[i] = i / cols end
+  return e
+end
+
+-- Column edges for `cols` columns where each requirement { c, w, px } (a window spanning columns
+-- c..c+w-1 that needs a frame of px) is met. Columns that need more than an even share keep what
+-- they need; the rest share what's left evenly. If that would leave the others thinner than half
+-- an even column, the minimums can't all fit: everything scales down to the screen instead.
+local function columnEdges(screen, cols, reqs)
+  local sw, GAP = screen:frame().w, gapFor(screen)
+  local need = {}
+  for i = 1, cols do need[i] = 0 end
+  for _, q in ipairs(reqs) do
+    local l = (q.c == 0) and GAP or GAP / 2
+    local r = (q.c + q.w >= cols) and GAP or GAP / 2
+    local per = (q.px + l + r) / sw / q.w
+    for i = q.c + 1, math.min(cols, q.c + q.w) do need[i] = math.max(need[i], per) end
+  end
+  local floor = 0.5 / cols
+  local widths, fixed = nil, {}
+  while true do
+    local rest, free = 1, 0
+    for i = 1, cols do if fixed[i] then rest = rest - need[i] else free = free + 1 end end
+    if free == 0 then break end
+    local share, changed = rest / free, false
+    if share < floor then break end
+    for i = 1, cols do
+      if not fixed[i] and need[i] > share + 1e-6 then fixed[i], changed = true, true end
+    end
+    if not changed then
+      widths = {}
+      for i = 1, cols do widths[i] = fixed[i] and need[i] or share end
+      break
+    end
+  end
+  if not widths then -- the minimums are wider than the screen can give
+    local total = 0
+    widths = {}
+    for i = 1, cols do widths[i] = math.max(need[i], floor); total = total + widths[i] end
+    for i = 1, cols do widths[i] = widths[i] / total end
+  end
+  local e = { [0] = 0 }
+  for i = 1, cols do e[i] = e[i - 1] + widths[i] end
+  e[cols] = 1
+  return e
+end
+
+local function slotUnit(sl, edges)
+  return { edges[sl.c], sl.r / sl.rows, edges[sl.c + sl.w] - edges[sl.c], sl.h / sl.rows }
+end
+
+-- Which grid slot a frame sits in exactly (within a few px), given column edges; nil if none.
+local function matchSlot(f, screen, edges, cols, rows)
+  for c = 0, cols - 1 do
+    for w = 1, cols - c do
+      for r = 0, rows - 1 do
+        for h = 1, rows - r do
+          local sl = { c = c, w = w, r = r, h = h, rows = rows }
+          if near(f, rectFor(slotUnit(sl, edges), screen), 6) then return c, w, r, h end
+        end
+      end
+    end
+  end
+end
+
+local reflow -- defined below; watchFit and reflow call each other
+
+-- After placing, look at the size macOS actually gave the window: wider than asked means it has a
+-- minimum width. Learn it (or forget it, if the window got narrower than we thought it could) and
+-- reflow so the columns make room.
+local function watchFit(win, rect, screen, duration)
+  local id = win:id()
+  local sl = slots[id]
+  if not sl then return end
+  slotToken = slotToken + 1
+  local token = slotToken
+  sl.token, sl.pending = token, true
+  hs.timer.doAfter((duration or CFG.animation) + 0.15, function()
+    local cur = slots[id]
+    if not cur or cur.token ~= token then return end
+    local f = win:frame()
+    cur.pending, cur.frame, cur.token = nil, f, nil
+    if not CFG.fitMinWidths then return end
+    local old = minWidth[id]
+    local changed = false
+    if f.w > rect.w + 8 then
+      if not old or math.abs(f.w - old) > 4 then minWidth[id], changed = f.w, true end
+    elseif old and rect.w < old - 8 then
+      minWidth[id], changed = nil, true
+    end
+    if changed then reflow(screen, cur.cols, cur.rows) end
+  end)
+end
+
+-- Put every window Hermetic placed on this screen's cols x rows grid on the column edges that fit
+-- the learned minimum widths. Windows that were moved by hand since are let go. Windows nobody
+-- placed but that sit exactly on the grid are picked up, so they move along too.
+-- `force`: a window, or a list of them, to place even if already where they should be.
+reflow = function(screen, cols, rows, duration, force)
+  local name = screen:name() or ""
+  local key = gridKey(name, cols, rows)
+  local members, seen, forced = {}, {}, {}
+  local candidates = {}
+  if force then
+    for _, w in ipairs(type(force) == "table" and force or { force }) do
+      forced[w:id()] = true; candidates[#candidates + 1] = w
+    end
+  end
+  -- the default window filter keeps a live list: ~1 ms, where visibleWindows() takes ~60 ms
+  for _, w in ipairs(hs.window.filter.default:getWindows()) do candidates[#candidates + 1] = w end
+  for _, win in ipairs(candidates) do
+    local id = win:id()
+    if id and not seen[id] and win:isStandard() then
+      seen[id] = true
+      local sl = slots[id]
+      local f = win:frame()
+      if sl and sl.screen == name and sl.cols == cols and sl.rows == rows then
+        if forced[id] or sl.pending or not sl.frame or near(f, sl.frame, 12) then
+          members[#members + 1] = win
+        else
+          slots[id] = nil -- moved by hand: no longer on the grid
+        end
+      elseif not sl and win:screen() == screen and CFG.fitMinWidths then
+        local c, w, r, h = matchSlot(f, screen, lastEdges[key] or uniformEdges(cols), cols, rows)
+        if not c and lastEdges[key] then c, w, r, h = matchSlot(f, screen, uniformEdges(cols), cols, rows) end
+        if c then
+          slots[id] = { screen = name, cols = cols, rows = rows, c = c, w = w, r = r, h = h, frame = f }
+          members[#members + 1] = win
+        end
+      end
+    end
+  end
+  local reqs = {}
+  if CFG.fitMinWidths then
+    for _, win in ipairs(members) do
+      local px, sl = minWidth[win:id()], slots[win:id()]
+      if px then reqs[#reqs + 1] = { c = sl.c, w = sl.w, px = px } end
+    end
+  end
+  local edges = (#reqs > 0) and columnEdges(screen, cols, reqs) or uniformEdges(cols)
+  lastEdges[key] = edges
+  for _, win in ipairs(members) do
+    local u = slotUnit(slots[win:id()], edges)
+    local rect = rectFor(u, screen)
+    local sl = slots[win:id()]
+    if forced[win:id()] or not near(win:frame(), rect, 2) then
+      place(win, u, screen, duration)
+      if CFG.fitMinWidths then watchFit(win, rect, screen, duration) else sl.frame, sl.pending = rect, nil end
+    elseif not sl.token then -- already in place (and not waiting on a watch): settled
+      sl.frame, sl.pending = win:frame(), nil
+    end
+  end
+end
+
+-- Coalesce reflows (a layout minimizing ten windows shouldn't reflow ten times).
+local reflowTimers = {}
+local function reflowSoon(name, cols, rows)
+  local key = gridKey(name, cols, rows)
+  if reflowTimers[key] then reflowTimers[key]:stop() end
+  reflowTimers[key] = hs.timer.doAfter(0.2, function()
+    reflowTimers[key] = nil
+    for _, sc in ipairs(hs.screen.allScreens()) do
+      if sc:name() == name then return reflow(sc, cols, rows) end
+    end
+  end)
+end
+
+-- Every grid that has windows on it, e.g. after the setting is switched.
+local function reflowAll()
+  local done = {}
+  for _, sl in pairs(slots) do
+    local key = gridKey(sl.screen, sl.cols, sl.rows)
+    if not done[key] then done[key] = true; reflowSoon(sl.screen, sl.cols, sl.rows) end
+  end
+end
+
+-- Remember that `win` sits at columns c..c+w-1, rows r..r+h-1 of a cols x rows grid on `screen`.
+local function setSlot(win, screen, cols, rows, c, w, r, h)
+  local id = win:id()
+  local old = slots[id]
+  slots[id] = { screen = screen:name() or "", cols = cols, rows = rows, c = c, w = w, r = r, h = h }
+  -- leaving another grid: its columns may not need to be wide any more
+  if old and minWidth[id] and gridKey(old.screen, old.cols, old.rows) ~= gridKey(slots[id].screen, cols, rows) then
+    reflowSoon(old.screen, old.cols, old.rows)
+  end
+end
+
+-- Place one window on a grid slot; with fitting on, the rest of the grid adjusts around it.
+local function placeGrid(win, screen, cols, rows, c, w, r, h, duration)
+  setSlot(win, screen, cols, rows, c, w, r, h)
+  reflow(screen, cols, rows, duration, win)
+end
+
 -- Where a window sits on its screen's grid: column, width (columns), row, height (rows).
+-- The slot Hermetic put it in, if it's still there (columns may be uneven); else the nearest
+-- even-grid position.
 local function gridPos(win, cols, rows)
+  local sl = slots[win:id()]
+  if sl and sl.cols == cols and sl.rows == rows and sl.screen == (win:screen():name() or "")
+    and (sl.pending or (sl.frame and near(win:frame(), sl.frame, 12))) then
+    return sl.c, sl.w, sl.r, sl.h
+  end
   local s, f = win:screen():frame(), win:frame()
   local cw, ch = s.w / cols, s.h / rows
   local width = math.max(1, math.min(cols, math.floor(f.w / cw + 0.5)))
@@ -193,7 +420,7 @@ local function gridMove(dCol, dWidth)
         if height < rows then row = (row + dCol) % (rows - height + 1) end
       end
     end
-    place(win, { col / cols, row / rows, width / cols, height / rows })
+    placeGrid(win, win:screen(), cols, rows, col, width, row, height)
   end
 end
 
@@ -206,7 +433,7 @@ local function gridHeight(dir)
     local cols, rows = gridFor(win:screen())
     local col, width, row, height = gridPos(win, cols, rows)
     if height < rows then row, height = 0, rows else row, height = (dir < 0) and 0 or rows - 1, 1 end
-    place(win, { col / cols, row / rows, width / cols, height / rows })
+    placeGrid(win, win:screen(), cols, rows, col, width, row, height)
   end
 end
 
@@ -236,7 +463,7 @@ local function centerHalf()
     if st.width == width then st.width = fit(width + 2) end -- tiny grids: always move
   end
   centreCycle[win:id()] = st
-  place(win, { (cols - st.width) / 2 / cols, 0, st.width / cols, 1 })
+  placeGrid(win, win:screen(), cols, rows, (cols - st.width) // 2, st.width, 0, rows)
 end
 
 
@@ -323,7 +550,7 @@ local function applyLayout(L)
     if not slots[it.bundleID] then slots[it.bundleID] = {}; order[#order + 1] = it.bundleID end
     table.insert(slots[it.bundleID], it.area)
   end
-  local keep = {}
+  local keep, gridded = {}, {}
   for _, bid in ipairs(order) do
     local s = slots[bid]
     local wins = windowsOf(bid)
@@ -333,7 +560,11 @@ local function applyLayout(L)
       table.insert(wins, 1, front)
     end
     if #wins >= #s then
-      for i, a in ipairs(s) do place(wins[i], unit(a), scr); keep[#keep + 1] = wins[i] end
+      for i, a in ipairs(s) do
+        setSlot(wins[i], scr, cols, rows, a[1], a[3], a[2], a[4])
+        keep[#keep + 1] = wins[i]
+        gridded[#gridded + 1] = wins[i]
+      end
     elseif #wins > 0 then -- fewer windows than slots: share the area the slots cover
       local c1, r1, c2, r2 = math.huge, math.huge, 0, 0
       for _, a in ipairs(s) do
@@ -341,9 +572,10 @@ local function applyLayout(L)
         c2, r2 = math.max(c2, a[1] + a[3]), math.max(r2, a[2] + a[4])
       end
       tileArea(wins, unit({ c1, r1, c2 - c1, r2 - r1 }), scr, c2 - c1, r2 - r1)
-      for _, w in ipairs(wins) do keep[#keep + 1] = w end
+      for _, w in ipairs(wins) do keep[#keep + 1] = w; slots[w:id()] = nil end -- off the grid
     end
   end
+  if #gridded > 0 then reflow(scr, cols, rows, nil, gridded) end -- one pass, columns fitted
   if L.minimizeOthers then minimizeOthers(keep, scr) end
 end
 
@@ -415,7 +647,7 @@ local function firstEmptyCell()
     for r = 0, rows - 1 do
       for c = 0, cols - 1 do
         local u = { c / cols, r / rows, 1 / cols, 1 / rows }
-        all[#all + 1] = { sc = sc, u = u }
+        all[#all + 1] = { sc = sc, u = u, c = c, r = r, cols = cols, rows = rows }
         local rect = hs.geometry.rect(s.x + s.w * u[1], s.y + s.h * u[2], s.w * u[3], s.h * u[4])
         local free = true
         for _, f in ipairs(frames) do
@@ -461,7 +693,7 @@ local function newWindowInEmptyCell()
       if tries < 30 then hs.timer.doAfter(0.1, settle) end
       return
     end
-    place(new, target.u, target.sc)
+    placeGrid(new, target.sc, target.cols, target.rows, target.c, 1, target.r, 1)
     new:focus()
   end
   hs.timer.doAfter(wasRunning and 0.1 or 0.6, settle)
@@ -644,9 +876,17 @@ SwapTap = hs.eventtap.new({ T.leftMouseDown, T.leftMouseDragged, T.leftMouseUp }
   local ghost = d.ghost
   local dest = tgt and tgt.frame or d.origin
   if tgt then tgt.win:setFrame(d.origin, CFG.swapAnimation) end
+  local a, b = d.win:id(), tgt and tgt.win:id()
+  if b then -- the two swap grid slots too
+    slots[a], slots[b] = slots[b], slots[a]
+    for _, id in ipairs({ a, b }) do local sl = slots[id]; if sl then sl.frame, sl.pending = nil, true end end
+  end
   tween(ghost, ghost:frame(), dest, CFG.swapAnimation, function()
     d.win:setFrame(dest, 0)
     hs.timer.doAfter(0.03, function() ghost:delete() end)
+    if b then -- settle the slots; a wide window may have landed in a narrow column
+      for _, id in ipairs({ a, b }) do local sl = slots[id]; if sl then reflowSoon(sl.screen, sl.cols, sl.rows) end end
+    end
   end)
   return true
 end)
@@ -1069,7 +1309,7 @@ local function uiState()
     settings = {
       gap = CFG.gap, animation = CFG.animation, swapAnimation = CFG.swapAnimation,
       cornerRadius = CFG.cornerRadius, ghostScale = CFG.ghostScale, startAtLogin = CFG.startAtLogin,
-      menuBarIcon = CFG.menuBarIcon, dragEnabled = CFG.dragSwap.enabled, dragMods = CFG.dragSwap.mods,
+      menuBarIcon = CFG.menuBarIcon, fitMinWidths = CFG.fitMinWidths ~= false, dragEnabled = CFG.dragSwap.enabled, dragMods = CFG.dragSwap.mods,
       newWindow = CFG.newWindow or DEFAULTS.newWindow,
     },
     perms = { accessibility = hs.accessibilityState(), screenRecording = hs.screenRecordingState() },
@@ -1147,6 +1387,9 @@ local function onMessage(msg)
       v = math.max(NUMERIC[m.name][1], math.min(NUMERIC[m.name][2], v))
       CFG[m.name] = v
     elseif m.name == "startAtLogin" or m.name == "menuBarIcon" then CFG[m.name] = v and true or false
+    elseif m.name == "fitMinWidths" then
+      CFG.fitMinWidths = v and true or false
+      reflowAll()
     elseif m.name == "dragEnabled" then CFG.dragSwap.enabled = v and true or false
     elseif m.name == "dragMods" and type(v) == "table" then CFG.dragSwap.mods = v
     elseif m.name == "newWindow" and type(v) == "table" then
@@ -1248,6 +1491,17 @@ openUI = function()
 end
 
 -- Minimise goes to the menu bar too: undo the minimise and hide the window instead.
+-- A window with a minimum width that closes or minimizes gives its columns back to the others.
+hs.window.filter.default:subscribe({ hs.window.filter.windowDestroyed, hs.window.filter.windowMinimized }, function(win, _, event)
+  local id = win and win:id()
+  local sl = id and slots[id]
+  if not sl then return end
+  slots[id] = nil
+  local wide = minWidth[id]
+  if event == hs.window.filter.windowDestroyed then minWidth[id] = nil end
+  if wide and CFG.fitMinWidths then reflowSoon(sl.screen, sl.cols, sl.rows) end
+end)
+
 UIMinWatcher = hs.window.filter.new(false):setAppFilter("Hammerspoon", { allowTitles = { "Hermetic" } })
 UIMinWatcher:subscribe(hs.window.filter.windowMinimized, function(win)
   win:unminimize()
