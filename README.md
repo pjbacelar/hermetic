@@ -64,7 +64,7 @@ Some windows can't get as narrow as a column. Hermetic notices (it asks for a si
 ![Centre and cycle width](docs/media/centre.gif)
 
 ### New window in the first empty cell
-⌃⌥⌘N opens a new window (Terminal by default, or any app, or a command) straight into the first free cell, external monitors first.
+⌃⌥⌘N opens a new window straight into the first free cell, external monitors first. Pick what it opens: a browser window (at a URL, if you like), a new note, a new email, a terminal (running a command, if you like), or a new window of any other app.
 
 ![New windows filling empty cells](docs/media/new-window.gif)
 
@@ -95,6 +95,11 @@ The menu bar menu has your layouts, recording, screenshots and settings. It turn
   <img src="docs/media/menu.gif" alt="Menu bar menu" width="48%">
   <img src="docs/media/settings.gif" alt="Settings app" width="48%">
 </p>
+
+### Welcome tour
+The first time you open Hermetic, a short tour walks you through it by doing: allow the permissions, pick what ⌃⌥⌘N opens, open a window, move it around the grid, save a layout. Each step ticks off when you've done it. Replay it from the ⋯ menu > Welcome Tour….
+
+If Hermetic saves you time, you can [buy me a coffee](https://ko-fi.com/pjbacelar).
 
 ## Requirements
 

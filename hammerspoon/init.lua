@@ -14,7 +14,7 @@ hs.closeConsole()
 hs.hotkey.setLogLevel("warning") -- no "Enabled hotkey" lines on every rebind
 hs.window.filter.setLogLevel("nothing")
 
-local VERSION = "1.1"
+local VERSION = "1.2"
 local SETTINGS_KEY = "hermetic.v1"
 local HYPER = { "ctrl", "alt", "cmd" }
 

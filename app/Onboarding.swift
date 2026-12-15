@@ -8,7 +8,7 @@ import AppKit
 import SwiftUI
 
 /// Where "Buy Me a Coffee" goes.
-let coffeeURL = URL(string: "https://buymeacoffee.com/pjbacelar")!
+let coffeeURL = URL(string: "https://ko-fi.com/pjbacelar")!
 
 extension Notification.Name { static let startTour = Notification.Name("HermeticStartTour") }
 

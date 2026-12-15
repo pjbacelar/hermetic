@@ -1483,6 +1483,9 @@ struct UpdatesPage: View {
     private var newer: Bool { latest.map { $0.compare(current, options: .numeric) == .orderedDescending } ?? false }
 
     private let notes: [(String, String, [String])] = [
+        ("1.2", "15 Dec 2026", ["Welcome tour: allow, pick what ⌃⌥⌘N opens, open a window, move it, save a layout",
+                                "⌃⌥⌘N opens a Browser (optional URL), Note, Email, Terminal (optional command) or any other app",
+                                "Hermetic's own windows stay out of empty cells, layouts and minimizing"]),
         ("1.1", "15 Dec 2026", ["Make room for wide windows: columns widen for windows that can't get as narrow as a column",
                                 "Export and import your settings as a JSON file", "No built-in layouts: save your own",
                                 "Ready-built app on GitHub Releases, Apple silicon and Intel", "Check for updates looks at GitHub Releases"]),
