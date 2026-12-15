@@ -118,8 +118,9 @@ struct TourView: View {
 
     private var usage: [String: Double] { store.state?.usage ?? [:] }
     private func did(_ id: String) -> Bool { usage[id, default: 0] > baseline[id, default: 0] }
-    private var opened: Int { Int(usage["newTerminal", default: 0] - baseline["newTerminal", default: 0]) }
-    private var newLayout: Layout? { store.state?.layouts.first { !baseLayouts.contains($0.id) } }
+    // Nothing counts until the step has a baseline from the engine (else old presses look new).
+    private var opened: Int { snapped ? Int(usage["newTerminal", default: 0] - baseline["newTerminal", default: 0]) : 0 }
+    private var newLayout: Layout? { snapped ? store.state?.layouts.first { !baseLayouts.contains($0.id) } : nil }
     private var accessibility: Bool { store.state?.perms?.accessibility ?? false }
 
     var body: some View {
@@ -152,11 +153,14 @@ struct TourView: View {
         .foregroundStyle(Glass.text)
         .environment(\.colorScheme, .dark)
         .tint(.white)
-        .onReceive(poll) { _ in
-            store.refresh()
-            if !snapped && store.state != nil { snapshot() } // the engine answered after the step began
-        }
+        .onReceive(poll) { _ in store.refresh() }
+        .onChange(of: store.state != nil) { _, has in if has && !snapped { snapshot() } } // the engine answered after the step began
         .onAppear { snapshot() }
+        // Steps that are done by doing them move on by themselves, after a beat to see the tick.
+        .onChange(of: allowed) { _, ok in if ok && step == .permissions { advance(from: .permissions, after: 0.9) } }
+        .onChange(of: opened) { _, n in if n > 0 && step == .tryIt { advance(from: .tryIt, after: 1.6) } }
+        .onChange(of: movesDone) { _, n in if n >= tourMoves.count && step == .organize { advance(from: .organize, after: 2.4) } }
+        .onChange(of: newLayout?.id) { _, id in if id != nil && step == .save { advance(from: .save, after: 2.2) } }
     }
 
     @ViewBuilder private var content: some View {
@@ -223,11 +227,19 @@ struct TourView: View {
         }
     }
 
+    private var allowed: Bool { (store.state?.perms?.accessibility ?? false) && (store.state?.perms?.screenRecording ?? false) }
+
+    /// Next step after `delay`, unless the person already moved on (or back) by then.
+    private func advance(from s: TourStep, after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { if step == s && canContinue { go(1) } }
+    }
+
     private func go(_ d: Int) {
         guard let next = TourStep(rawValue: step.rawValue + d) else { return }
         forward = d > 0
         withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { step = next }
         snapshot()
+        if next == .permissions && d > 0 && allowed { advance(from: .permissions, after: 1.4) } // already allowed
     }
 
     private func snapshot() {
@@ -614,7 +626,7 @@ struct TryStep: View {
                 .frame(width: 240, height: 136)
             GlassKeys(mods: a?.mods ?? ["ctrl", "alt", "cmd"], key: a?.key ?? "n", hint: opened == 0, lit: opened > 0, flash: opened)
             StepText(title: opened == 0 ? "Press it" : "There it is",
-                     line: opened == 0 ? "Anywhere. Hermetic finds the spot." : "Press again for another. Two or three is perfect.")
+                     line: opened == 0 ? "Anywhere. Hermetic finds the spot." : "Nice. Next, move it around.")
             Spacer(minLength: 0)
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.78), value: opened)
@@ -627,7 +639,8 @@ struct Move { let title: String; let ids: [String] }
 let tourMoves: [Move] = [
     .init(title: "Move it", ids: ["moveLeft", "moveRight"]),
     .init(title: "Make it taller", ids: ["heightUp", "heightDown"]),
-    .init(title: "Make it wider", ids: ["wider", "narrower"]),
+    .init(title: "Make it wider", ids: ["wider"]),
+    .init(title: "Make it narrower", ids: ["narrower"]),
     .init(title: "Centre it", ids: ["centerHalf"]),
 ]
 
@@ -641,6 +654,7 @@ struct OrganizeStep: View {
     @State private var seen: [String: Double] = [:]
     @State private var flash = 0
     @State private var primed = false
+    @State private var completing = -1
 
     private var move: Move { tourMoves[min(index, tourMoves.count - 1)] }
     private var finished: Bool { index >= tourMoves.count }
@@ -686,6 +700,8 @@ struct OrganizeStep: View {
     }
 
     private func complete() {
+        guard completing != index else { return } // pressing ← then → counts once
+        completing = index
         flash += 1
         done += 1
         let at = index
@@ -899,6 +915,11 @@ struct GlassKeys: View {
         modOrder.filter(mods.contains).compactMap { modSym[$0] } + keys.filter { !$0.isEmpty }.map { keySym[$0] ?? $0.uppercased() }
     }
 
+    private func joiner(_ t: String) -> some View {
+        Text(t).font(.system(size: size * 0.34, weight: .light, design: .rounded)).foregroundStyle(Glass.soft)
+            .padding(.horizontal, size * 0.04)
+    }
+
     /// Each cap, and whether it's held down on the real keyboard right now.
     private var caps: [(label: String, held: () -> Bool)] {
         let flags: [String: NSEvent.ModifierFlags] = ["ctrl": .control, "alt": .option, "shift": .shift, "cmd": .command]
@@ -920,8 +941,11 @@ struct GlassKeys: View {
             let n = all.count
             let tick = Int(ctx.date.timeIntervalSinceReferenceDate / 0.32) % (n + 4)
             let anyHeld = all.contains { $0.held() }
+            let modCount = modOrder.filter(mods.contains).count
             HStack(spacing: size * 0.16) {
                 ForEach(Array(all.enumerated()), id: \.offset) { i, c in
+                    // "+" between the modifiers and the key, "/" between alternative keys (⌃⌥⌘ + ← / →)
+                    if i == modCount && modCount > 0 { joiner("+") } else if i > modCount { joiner("/") }
                     let held = c.held()
                     // a real press wins; the hint only plays while nothing is held
                     GlassKey(label: c.label, size: size,
