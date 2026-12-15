@@ -99,6 +99,6 @@ fi
 if [ "$1" = "zip" ]; then
   VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
   rm -f "build/Hermetic-$VER.zip"
-  ditto -c -k --sequesterRsrc --keepParent "$APP" "build/Hermetic-$VER.zip"
+  ditto -c -k --norsrc --noextattr --noacl --keepParent "$APP" "build/Hermetic-$VER.zip"
   echo "zipped build/Hermetic-$VER.zip"
 fi
