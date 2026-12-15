@@ -13,7 +13,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 TMPB=$(mktemp -d)
 for arch in arm64 x86_64; do
   swiftc -O -parse-as-library -swift-version 5 -target $arch-apple-macos14.0 \
-    -o "$TMPB/Hermetic-$arch" Hermetic.swift
+    -o "$TMPB/Hermetic-$arch" Hermetic.swift Onboarding.swift
 done
 lipo -create "$TMPB/Hermetic-arm64" "$TMPB/Hermetic-x86_64" -output "$APP/Contents/MacOS/Hermetic"
 

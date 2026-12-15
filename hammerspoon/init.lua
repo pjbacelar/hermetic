@@ -102,6 +102,17 @@ local function applyGlobals()
 end
 applyGlobals()
 
+local HERMETIC_APP = "io.github.pjbacelar.hermetic"
+-- Hermetic's own windows (settings, welcome tour) stay out of empty cells, layouts and minimizing.
+local function isOwn(w)
+  local app = w:application()
+  return app ~= nil and app:bundleID() == HERMETIC_APP
+end
+
+-- How many times each shortcut ran since the engine started; the welcome tour watches these.
+local USAGE = {}
+local function used(id) USAGE[id] = (USAGE[id] or 0) + 1 end
+
 -- Geometry -------------------------------------------------------------------------------------
 local function gapFor(screen)
   local m = CFG.monitors[screen:name() or ""] or {}
@@ -289,7 +300,7 @@ reflow = function(screen, cols, rows, duration, force)
         else
           slots[id] = nil -- moved by hand: no longer on the grid
         end
-      elseif not sl and win:screen() == screen and CFG.fitMinWidths then
+      elseif not sl and win:screen() == screen and CFG.fitMinWidths and not isOwn(win) then
         local c, w, r, h = matchSlot(f, screen, lastEdges[key] or uniformEdges(cols), cols, rows)
         if not c and lastEdges[key] then c, w, r, h = matchSlot(f, screen, uniformEdges(cols), cols, rows) end
         if c then
@@ -489,7 +500,7 @@ local function minimizeOthers(keep, scr)
   local ids = {}
   for _, w in ipairs(keep) do if w then ids[w:id()] = true end end
   for _, w in ipairs(hs.window.visibleWindows()) do
-    if w:isStandard() and not ids[w:id()] and w:screen() == scr then w:minimize() end
+    if w:isStandard() and not ids[w:id()] and w:screen() == scr and not isOwn(w) then w:minimize() end
   end
 end
 
@@ -561,7 +572,7 @@ local function captureItems(scr)
   local s = scr:frame()
   local byApp, order = {}, {}
   for _, w in ipairs(hs.window.orderedWindows()) do -- front to back
-    if w:isStandard() and w:screen() == scr then
+    if w:isStandard() and w:screen() == scr and not isOwn(w) then
       local f = w:frame()
       local c1 = math.max(0, math.min(cols - 1, math.floor((f.x - s.x) / s.w * cols + 0.5)))
       local r1 = math.max(0, math.min(rows - 1, math.floor((f.y - s.y) / s.h * rows + 0.5)))
@@ -614,7 +625,7 @@ end
 local function firstEmptyCell()
   local frames = {}
   for _, w in ipairs(hs.window.visibleWindows()) do
-    if w:isStandard() then frames[#frames + 1] = w:frame() end
+    if w:isStandard() and not isOwn(w) then frames[#frames + 1] = w:frame() end
   end
   local all = {}
   for _, sc in ipairs(screensByPreference()) do
@@ -646,33 +657,47 @@ local function newWindowInEmptyCell()
   local bundleID = isCommand and TERMINAL or (nw.bundleID ~= "" and nw.bundleID or TERMINAL)
   local target = firstEmptyCell()
   local before = {}
-  for _, w in ipairs(windowsOf(bundleID)) do before[w:id()] = true end
-  local app = hs.application.get(bundleID)
-  local wasRunning = app ~= nil
-  if bundleID == TERMINAL then
-    local cmd = isCommand and nw.command:gsub("\\", "\\\\"):gsub('"', '\\"') or ""
-    hs.osascript.applescript('tell application "Terminal"\n do script "' .. cmd .. '"\n activate\n end tell')
-  elseif not wasRunning then
-    hs.application.launchOrFocusByBundleID(bundleID)
-  else
-    app:activate()
-    hs.eventtap.keyStroke({ "cmd" }, "n", 0, app)
-  end
   local tries = 0
   local function settle()
     tries = tries + 1
     local new = nil
     for _, w in ipairs(windowsOf(bundleID)) do
-      if not before[w:id()] then new = w end -- newest wins (a cold launch may add 2)
+      if not before[w:id()] then new = w end -- newest wins
     end
     if not new then
-      if tries < 30 then hs.timer.doAfter(0.1, settle) end
-      return
+      if tries < 15 then return hs.timer.doAfter(0.1, settle) end
+      -- some apps add to their front window instead of opening one (Notes' ⌘N): place that window
+      new = appWindow(bundleID)
+      if not new then return end
     end
     placeGrid(new, target.sc, target.cols, target.rows, target.c, 1, target.r, 1)
     new:focus()
   end
-  hs.timer.doAfter(wasRunning and 0.1 or 0.6, settle)
+  local function commandN(app)
+    for _, w in ipairs(windowsOf(bundleID)) do before[w:id()] = true end
+    app:activate()
+    hs.eventtap.keyStroke({ "cmd" }, "n", 0, app)
+    hs.timer.doAfter(0.1, settle)
+  end
+  local app = hs.application.get(bundleID)
+  if bundleID == TERMINAL then
+    for _, w in ipairs(windowsOf(bundleID)) do before[w:id()] = true end
+    local cmd = isCommand and nw.command:gsub("\\", "\\\\"):gsub('"', '\\"') or ""
+    hs.osascript.applescript('tell application "Terminal"\n do script "' .. cmd .. '"\n activate\n end tell')
+    hs.timer.doAfter(0.1, settle)
+  elseif app then
+    commandN(app)
+  else -- not running: launch, wait for it to be ready, then ⌘N (so Mail opens a message, not just its viewer)
+    hs.application.launchOrFocusByBundleID(bundleID)
+    local waited = 0
+    local function ready()
+      waited = waited + 1
+      local a = hs.application.get(bundleID)
+      if a and (a:mainWindow() or waited > 30) then return hs.timer.doAfter(0.4, function() commandN(a) end) end
+      if waited < 60 then hs.timer.doAfter(0.1, ready) end
+    end
+    hs.timer.doAfter(0.2, ready)
+  end
 end
 
 -- Actions (what the settings window lists) -------------------------------------------------------
@@ -727,13 +752,13 @@ local function bindAll()
   for _, a in ipairs(ACTIONS) do
     local k = keyFor(a)
     if k.enabled and k.key and k.key ~= "" then
-      local ok, hk = pcall(hs.hotkey.bind, k.mods, k.key, a.fn)
+      local ok, hk = pcall(hs.hotkey.bind, k.mods, k.key, function() used(a.id); a.fn() end)
       if ok and hk then bound[#bound + 1] = hk end
     end
   end
   for _, L in ipairs(CFG.layouts) do
     if L.key and L.key ~= "" then
-      local ok, hk = pcall(hs.hotkey.bind, L.mods, L.key, function() applyLayout(L) end)
+      local ok, hk = pcall(hs.hotkey.bind, L.mods, L.key, function() used("layout"); applyLayout(L) end)
       if ok and hk then bound[#bound + 1] = hk end
     end
   end
@@ -857,6 +882,7 @@ SwapTap = hs.eventtap.new({ T.leftMouseDown, T.leftMouseDragged, T.leftMouseUp }
     slots[a], slots[b] = slots[b], slots[a]
     for _, id in ipairs({ a, b }) do local sl = slots[id]; if sl then sl.frame, sl.pending = nil, true end end
   end
+  if tgt then used("dragSwap") end
   tween(ghost, ghost:frame(), dest, CFG.swapAnimation, function()
     d.win:setFrame(dest, 0)
     hs.timer.doAfter(0.03, function() ghost:delete() end)
@@ -1327,6 +1353,7 @@ local function uiState()
   end
   return {
     actions = actions,
+    usage = USAGE,
     layouts = layouts,
     settings = {
       gap = CFG.gap, animation = CFG.animation, swapAnimation = CFG.swapAnimation,

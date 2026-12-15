@@ -186,12 +186,14 @@ struct Perms: Decodable { var accessibility = false; var screenRecording = false
 struct EngineState: Decodable {
     var actions: [Action]; var layouts: [Layout]; var screens: [Screen]
     var settings: Settings?; var perms: Perms?; var version, hsVersion: String
-    enum K: String, CodingKey { case actions, layouts, screens, settings, perms, version, hsVersion }
+    var usage: [String: Double] = [:] // how often each shortcut ran since the engine started (welcome tour)
+    enum K: String, CodingKey { case actions, layouts, screens, settings, perms, version, hsVersion, usage }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         actions = c.list(.actions); layouts = c.list(.layouts); screens = c.list(.screens)
         settings = try? c.decode(Settings.self, forKey: .settings); perms = try? c.decode(Perms.self, forKey: .perms)
         version = c.str(.version, "1.0"); hsVersion = c.str(.hsVersion)
+        usage = (try? c.decode([String: Double].self, forKey: .usage)) ?? [:]
     }
 }
 
@@ -1453,7 +1455,6 @@ struct PermissionsPage: View {
     }
 }
 
-// Mock for now: wire to the release feed later.
 struct UpdatesPage: View {
     @EnvironmentObject var store: Store
     @AppStorage("autoCheck") private var autoCheck = true
@@ -1609,6 +1610,8 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button("Welcome Tour…") { NotificationCenter.default.post(name: .startTour, object: nil) }
+                        Divider()
                         Button("Reload Engine") { store.send(["type": "reload"]); _ = Engine.run("hs.reload()") }
                         Divider()
                         Button("Reset to Defaults…", role: .destructive) { store.send(["type": "resetAll"]) }
@@ -1757,10 +1760,9 @@ struct HermeticApp: App {
 
     var body: some Scene {
         Window("Hermetic", id: "main") {
-            ContentView()
+            RootView()
                 .environmentObject(store)
                 .background(WindowHook())
-                .frame(minWidth: 720, minHeight: 520)
         }
         .defaultSize(width: 820, height: 760)
         .windowToolbarStyle(.unified)
