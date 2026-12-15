@@ -55,8 +55,7 @@ struct RootView: View {
     }
 }
 
-/// While touring, the window is a small see-through pane that floats at the right edge of the screen
-/// (so the windows people open and move stay in view). Afterwards it's a normal settings window again.
+/// While touring, the window is a small see-through pane that floats in the middle of the screen. Afterwards it's a normal settings window again.
 struct TourWindow: NSViewRepresentable {
     let touring: Bool
     final class V: NSView { var applied: Bool? }
@@ -70,9 +69,7 @@ struct TourWindow: NSViewRepresentable {
             if first && !touring { return } // a normal launch: leave the window where SwiftUI put it
             let size = touring ? NSSize(width: 460, height: 580) : NSSize(width: 820, height: 760)
             let vf = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            let origin = touring
-                ? NSPoint(x: vf.maxX - size.width - 32, y: vf.midY - size.height / 2)
-                : NSPoint(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2)
+            let origin = NSPoint(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2) // centred
             w.level = touring ? .floating : .normal
             w.titleVisibility = touring ? .hidden : .visible
             w.titlebarAppearsTransparent = touring
