@@ -99,7 +99,9 @@ The menu bar menu has your layouts, recording, screenshots and settings. It turn
 ### Welcome tour
 The first time you open Hermetic, a short tour walks you through it by doing: allow the permissions, pick what ⌃⌥⌘N opens, open a window, move it around the grid, save a layout. Each step ticks off when you've done it. Replay it from the ⋯ menu > Welcome Tour….
 
-If Hermetic saves you time, you can [buy me a coffee](https://ko-fi.com/pjbacelar).
+If Hermetic saves you time, you can buy me a coffee:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/J1D52BDXH5)
 
 ## Requirements
 
