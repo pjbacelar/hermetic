@@ -1486,9 +1486,11 @@ struct UpdatesPage: View {
         checking = true
         var req = URLRequest(url: Self.api, timeoutInterval: 15)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: req) { data, _, _ in
+        let current = current
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let tag = (json?["tag_name"] as? String).map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }
+            var tag = (json?["tag_name"] as? String).map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }
+            if tag == nil, (resp as? HTTPURLResponse)?.statusCode == 404 { tag = current } // no releases yet
             DispatchQueue.main.async {
                 checking = false
                 failed = tag == nil
