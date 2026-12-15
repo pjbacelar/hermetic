@@ -151,6 +151,7 @@ struct TourView: View {
         }
         .ignoresSafeArea()
         .toolbarBackground(.hidden, for: .windowToolbar)
+        .navigationTitle("")
         .foregroundStyle(Glass.text)
         .environment(\.colorScheme, .dark)
         .tint(.white)
