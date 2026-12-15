@@ -1208,7 +1208,11 @@ struct NewWindowOptions: View {
                 Text("Opens").foregroundStyle(.secondary)
                 Spacer()
                 Picker("", selection: Binding(get: { role }, set: { r in
-                    store.sendNewWindow(role: r, app: r.defaultApp, command: command, url: url)
+                    if r == .other {
+                        if let a = pickOtherApp() { store.sendNewWindow(role: .other, app: a, command: command, url: url) }
+                    } else {
+                        store.sendNewWindow(role: r, app: r.defaultApp, command: command, url: url)
+                    }
                 })) {
                     ForEach(WindowRole.allCases) { Text($0.title).tag($0) }
                 }
@@ -1218,6 +1222,12 @@ struct NewWindowOptions: View {
                 Text("App").foregroundStyle(.secondary)
                 Spacer()
                 if let img = AppIcons.icon(nw.bundleID) { Image(nsImage: img).resizable().frame(width: 18, height: 18) }
+                if role == .other {
+                    Text(nw.appName)
+                    Button("Choose…") {
+                        if let a = pickOtherApp() { store.sendNewWindow(role: .other, app: a, command: command, url: url) }
+                    }
+                } else {
                 Menu(nw.appName) {
                     ForEach(role.installed, id: \.self) { a in
                         Button(a.name) { store.sendNewWindow(role: role, app: a, command: command, url: url) }
@@ -1228,6 +1238,7 @@ struct NewWindowOptions: View {
                     }
                 }
                 .fixedSize()
+                }
             }
             if role == .browser {
                 HStack {

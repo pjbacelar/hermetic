@@ -329,10 +329,10 @@ struct AppOption: Hashable { let bundleID: String; let name: String }
 
 /// The four things ⌃⌥⌘N can open, each with the apps people are likely to have for it.
 enum WindowRole: String, CaseIterable, Identifiable {
-    case browser, note, email, terminal
+    case browser, note, email, terminal, other
     var id: String { rawValue }
     var title: String {
-        switch self { case .browser: "Browser"; case .note: "Note"; case .email: "Email"; case .terminal: "Terminal" }
+        switch self { case .browser: "Browser"; case .note: "Note"; case .email: "Email"; case .terminal: "Terminal"; case .other: "Other" }
     }
     var hint: String {
         switch self {
@@ -340,6 +340,7 @@ enum WindowRole: String, CaseIterable, Identifiable {
         case .note: "A new note in your notes app."
         case .email: "A new message in your mail app."
         case .terminal: "A new terminal window, running the command if you set one."
+        case .other: "A new window of any app (⌘N in that app)."
         }
     }
     var candidates: [AppOption] {
@@ -358,11 +359,13 @@ enum WindowRole: String, CaseIterable, Identifiable {
                          .init(bundleID: "com.mitchellh.ghostty", name: "Ghostty"), .init(bundleID: "dev.warp.Warp-Stable", name: "Warp"),
                          .init(bundleID: "com.github.wez.wezterm", name: "WezTerm"), .init(bundleID: "net.kovidgoyal.kitty", name: "kitty"),
                          .init(bundleID: "org.alacritty", name: "Alacritty")]
+        case .other: []
         }
     }
     var installed: [AppOption] { candidates.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil } }
     var defaultApp: AppOption {
         if self == .browser, let b = defaultBrowser() { return b }
+        if self == .other { return AppOption(bundleID: "", name: "Choose an app") }
         return installed.first ?? candidates[0]
     }
     /// The app the settings name for this role, or its default.
@@ -373,8 +376,32 @@ enum WindowRole: String, CaseIterable, Identifiable {
     static func current(_ nw: NewWindow) -> WindowRole {
         if let r = WindowRole(rawValue: nw.role) { return r }
         if nw.kind == "command" { return .terminal }
-        return allCases.first { $0.candidates.contains { $0.bundleID == nw.bundleID } } ?? .terminal
+        return allCases.first { $0.candidates.contains { $0.bundleID == nw.bundleID } } ?? .other
     }
+}
+
+/// Every app on this Mac (Applications, Utilities, system apps, ~/Applications), by name.
+enum AllApps {
+    static let list: [AppOption] = {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        var seen = Set<String>(), out: [AppOption] = []
+        func scan(_ dir: String, depth: Int) {
+            guard let items = try? fm.contentsOfDirectory(atPath: dir) else { return }
+            for item in items {
+                let path = (dir as NSString).appendingPathComponent(item)
+                if item.hasSuffix(".app") {
+                    guard let id = Bundle(path: path)?.bundleIdentifier, !seen.contains(id), id != "io.github.pjbacelar.hermetic" else { continue }
+                    seen.insert(id)
+                    out.append(AppOption(bundleID: id, name: fm.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")))
+                } else if depth > 0, (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                    scan(path, depth: depth - 1) // folders like Utilities or Setapp
+                }
+            }
+        }
+        for d in ["/Applications", "/System/Applications", home + "/Applications"] { scan(d, depth: 1) }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }()
 }
 
 func defaultBrowser() -> AppOption? {
@@ -420,14 +447,14 @@ struct ChooseStep: View {
             Spacer(minLength: 0)
             GlassKeys(mods: newKey?.mods ?? ["ctrl", "alt", "cmd"], key: newKey?.key ?? "n", size: 34)
             StepText(title: "What should it open?", line: "A new window, in the first empty spot.")
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(WindowRole.allCases) { r in
                     ChoiceTile(icon: AppIcons.icon(r == role ? app.bundleID : r.defaultApp.bundleID), title: r.title,
                                selected: role == r) { select(r) }
                 }
             }
             VStack(spacing: 8) {
-                appMenu
+                if role == .other { AppList(selected: app) { a in app = a; push() } } else { appMenu }
                 switch role {
                 case .browser: GlassField(prompt: "Open a URL (optional)", text: $url)
                 case .terminal:
@@ -442,7 +469,7 @@ struct ChooseStep: View {
             }
             .id(role)
             .transition(.opacity)
-            .frame(height: 104, alignment: .top)
+            .frame(height: 150, alignment: .top)
             Spacer(minLength: 0)
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: role)
@@ -483,10 +510,56 @@ struct ChooseStep: View {
         guard r != role else { return }
         role = r
         app = r.defaultApp
-        push()
+        if r != .other { push() } // Other waits for an app from the list
     }
 
     private func push() { store.sendNewWindow(role: role, app: app, command: command, url: url) }
+}
+
+/// Search every app on the Mac and pick one, right in the tour.
+struct AppList: View {
+    let selected: AppOption
+    let pick: (AppOption) -> Void
+    @State private var query = ""
+    private var matches: [AppOption] {
+        query.isEmpty ? AllApps.list : AllApps.list.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Glass.faint)
+                TextField("", text: $query, prompt: Text("Search apps").foregroundColor(Glass.faint))
+                    .textFieldStyle(.plain).font(.system(size: 12))
+            }
+            .padding(.horizontal, 10).frame(height: 30)
+            Rectangle().fill(Glass.line).frame(height: 1)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(matches, id: \.self) { a in
+                            Button { pick(a) } label: {
+                                HStack(spacing: 8) {
+                                    if let icon = AppIcons.icon(a.bundleID) { Image(nsImage: icon).resizable().frame(width: 16, height: 16) }
+                                    Text(a.name).font(.system(size: 12)).lineLimit(1)
+                                    Spacer()
+                                    if a.bundleID == selected.bundleID { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                                }
+                                .padding(.horizontal, 10).frame(height: 26)
+                                .background(a.bundleID == selected.bundleID ? Glass.fillHi : .clear)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(a.bundleID)
+                        }
+                    }
+                }
+                .onAppear { if !selected.bundleID.isEmpty { proxy.scrollTo(selected.bundleID, anchor: .center) } }
+            }
+        }
+        .frame(width: 300, height: 140)
+        .glassPanel(radius: 12)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
 }
 
 struct GlassField: View {
@@ -512,10 +585,14 @@ struct ChoiceTile: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                if let icon { Image(nsImage: icon).resizable().frame(width: 40, height: 40) }
+                if let icon {
+                    Image(nsImage: icon).resizable().frame(width: 40, height: 40)
+                } else {
+                    Image(systemName: "square.grid.2x2").font(.system(size: 22, weight: .light)).frame(width: 40, height: 40)
+                }
                 Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(selected ? Glass.text : Glass.soft)
             }
-            .frame(width: 88, height: 92)
+            .frame(width: 76, height: 88)
             .glassPanel(radius: 16, lit: selected, hover: hover)
             .scaleEffect(selected ? 1.04 : 1)
             .contentShape(Rectangle())
@@ -825,13 +902,33 @@ struct GlassKeys: View {
         modOrder.filter(mods.contains).compactMap { modSym[$0] } + keys.filter { !$0.isEmpty }.map { keySym[$0] ?? $0.uppercased() }
     }
 
+    /// Each cap, and whether it's held down on the real keyboard right now.
+    private var caps: [(label: String, held: () -> Bool)] {
+        let flags: [String: NSEvent.ModifierFlags] = ["ctrl": .control, "alt": .option, "shift": .shift, "cmd": .command]
+        let m = modOrder.filter(mods.contains).map { mod in
+            (label: modSym[mod] ?? mod, held: { NSEvent.modifierFlags.contains(flags[mod] ?? []) })
+        }
+        let k = keys.filter { !$0.isEmpty }.map { key in
+            (label: keySym[key] ?? key.uppercased(), held: {
+                guard let code = keyCodes[key] else { return false }
+                return CGEventSource.keyState(.combinedSessionState, key: code)
+            })
+        }
+        return m + k
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.32)) { ctx in
-            let n = labels.count
+        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+            let all = caps
+            let n = all.count
             let tick = Int(ctx.date.timeIntervalSinceReferenceDate / 0.32) % (n + 4)
+            let anyHeld = all.contains { $0.held() }
             HStack(spacing: size * 0.16) {
-                ForEach(Array(labels.enumerated()), id: \.offset) { i, l in
-                    GlassKey(label: l, size: size, pressed: hint && tick >= i && tick < n + 1, lit: lit || glow)
+                ForEach(Array(all.enumerated()), id: \.offset) { i, c in
+                    let held = c.held()
+                    // a real press wins; the hint only plays while nothing is held
+                    GlassKey(label: c.label, size: size,
+                             pressed: held || (hint && !anyHeld && tick >= i && tick < n + 1), lit: lit || glow)
                 }
             }
         }
@@ -847,6 +944,15 @@ struct GlassKeys: View {
     }
 }
 
+/// Hammerspoon key names -> macOS virtual key codes, to see if a key is held right now.
+let keyCodes: [String: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14,
+    "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27,
+    "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
+    "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "space": 49, "return": 36, "tab": 48,
+    "left": 123, "right": 124, "down": 125, "up": 126,
+]
+
 struct GlassKey: View {
     let label: String
     let size: CGFloat
@@ -856,16 +962,17 @@ struct GlassKey: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
         ZStack {
             shape.fill(Color.black.opacity(0.25)).offset(y: size * 0.07) // the key's side
-            shape.fill(lit ? Color.white.opacity(0.85) : Color.white.opacity(0.12))
+            let white = pressed || lit
+            shape.fill(white ? Color.white.opacity(0.95) : Color.white.opacity(0.12))
                 .background(shape.fill(.ultraThinMaterial))
                 .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.1)],
                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 .overlay(Text(label).font(.system(size: size * 0.38, weight: .medium, design: .rounded))
-                    .foregroundStyle(lit ? Color.black.opacity(0.8) : Color.white))
+                    .foregroundStyle(white ? Color.black.opacity(0.85) : Color.white))
                 .offset(y: pressed ? size * 0.07 : 0)
         }
         .frame(width: label.count > 1 ? size * 1.7 : size, height: size)
-        .shadow(color: lit ? .white.opacity(0.5) : .clear, radius: 14)
+        .shadow(color: (pressed || lit) ? .white.opacity(0.45) : .clear, radius: 14)
         .animation(.easeOut(duration: 0.12), value: pressed)
         .animation(.spring(response: 0.35, dampingFraction: 0.65), value: lit)
     }
