@@ -155,13 +155,13 @@ struct Screen: Decodable, Identifiable, Hashable {
 }
 
 struct NewWindow: Decodable, Equatable {
-    var kind = "app", bundleID = "com.apple.Terminal", appName = "Terminal", command = ""
-    enum K: String, CodingKey { case kind, bundleID, appName, command }
+    var kind = "app", bundleID = "com.apple.Terminal", appName = "Terminal", command = "", role = "", url = ""
+    enum K: String, CodingKey { case kind, bundleID, appName, command, role, url }
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         kind = c.str(.kind, "app"); bundleID = c.str(.bundleID, "com.apple.Terminal")
-        appName = c.str(.appName, "Terminal"); command = c.str(.command)
+        appName = c.str(.appName, "Terminal"); command = c.str(.command); role = c.str(.role); url = c.str(.url)
     }
 }
 
@@ -1194,60 +1194,63 @@ struct DisplaysPicker: View {
 }
 
 /// What ⌃⌥⌘N opens: an app's new window, or a command run in a new Terminal window.
+/// What ⌃⌥⌘N opens, on the Windows page: Browser, Note, Email or Terminal, which app, and the optional
+/// URL (browser) or command (terminal). Same choices as the welcome tour.
 struct NewWindowOptions: View {
     @EnvironmentObject var store: Store
     @State private var command = ""
+    @State private var url = ""
     var body: some View {
         let nw = store.state?.settings?.newWindow ?? NewWindow()
+        let role = WindowRole.current(nw)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Opens").foregroundStyle(.secondary)
                 Spacer()
-                Picker("", selection: Binding(get: { nw.kind }, set: { send(["kind": $0]) })) {
-                    Text("Open App").tag("app")
-                    Text("Run Command").tag("command")
+                Picker("", selection: Binding(get: { role }, set: { r in
+                    store.sendNewWindow(role: r, app: r.defaultApp, command: command, url: url)
+                })) {
+                    ForEach(WindowRole.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            if nw.kind == "command" {
+            HStack {
+                Text("App").foregroundStyle(.secondary)
+                Spacer()
+                if let img = AppIcons.icon(nw.bundleID) { Image(nsImage: img).resizable().frame(width: 18, height: 18) }
+                Menu(nw.appName) {
+                    ForEach(role.installed, id: \.self) { a in
+                        Button(a.name) { store.sendNewWindow(role: role, app: a, command: command, url: url) }
+                    }
+                    Divider()
+                    Button("Other App…") {
+                        if let a = pickOtherApp() { store.sendNewWindow(role: role, app: a, command: command, url: url) }
+                    }
+                }
+                .fixedSize()
+            }
+            if role == .browser {
+                HStack {
+                    Text("URL").foregroundStyle(.secondary)
+                    Spacer()
+                    TextField("", text: $url, prompt: Text("Optional"))
+                        .labelsHidden().textFieldStyle(.roundedBorder).frame(width: 240)
+                        .onChange(of: url) { _, v in store.sendNewWindow(role: role, app: role.app(nw), command: command, url: v) }
+                }
+            }
+            if role == .terminal {
                 HStack {
                     Text("Command").foregroundStyle(.secondary)
                     Spacer()
-                    TextField("", text: $command)
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).frame(width: 240)
-                        .onSubmit { send(["command": command]) }
-                        .onChange(of: command) { _, v in send(["command": v]) }
+                    TextField("", text: $command, prompt: Text("Optional"))
+                        .labelsHidden().textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).frame(width: 240)
+                        .onChange(of: command) { _, v in store.sendNewWindow(role: role, app: role.app(nw), command: v, url: url) }
                 }
-                Text("Runs in a new Terminal window, as if you typed it and pressed Return.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                HStack {
-                    Text("App").foregroundStyle(.secondary)
-                    Spacer()
-                    if let img = AppIcons.icon(nw.bundleID) { Image(nsImage: img).resizable().frame(width: 18, height: 18) }
-                    Text(nw.appName)
-                    Button("Choose…") { chooseApp() }
-                }
-                Text("Terminal gets a fresh shell. Other apps get ⌘N, or open if they aren't running.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+            Text(role.hint).font(.caption).foregroundStyle(.secondary)
         }
         .padding(.leading, 46)
-        .onAppear { command = nw.command }
-    }
-
-    func send(_ v: [String: Any]) { store.send(["type": "setting", "name": "newWindow", "value": v]) }
-
-    func chooseApp() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.canChooseDirectories = false
-        panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let url = panel.url, let b = Bundle(url: url), let id = b.bundleIdentifier else { return }
-        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-        send(["kind": "app", "bundleID": id, "appName": name])
+        .onAppear { command = nw.command; url = nw.url }
     }
 }
 

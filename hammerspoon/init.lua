@@ -32,7 +32,7 @@ local DEFAULTS = {
   menuBarIcon = true,
   dragSwap = { enabled = true, mods = { "ctrl", "alt", "cmd" } },
   -- ⌃⌥⌘N: open a new window of an app, or run a command in a new Terminal window.
-  newWindow = { kind = "app", bundleID = "com.apple.Terminal", appName = "Terminal", command = "" },
+  newWindow = { kind = "app", role = "terminal", bundleID = "com.apple.Terminal", appName = "Terminal", command = "", url = "" },
   keys = {},             -- action id -> { mods, key, enabled }
   -- Saved layouts (none built in: make them in the app with ⌃⌥⌘= or Saved Layouts). A layout has
   -- one shortcut and one or more variations, each for some displays ("all" = any display) with its
@@ -649,15 +649,38 @@ local function firstEmptyCell()
   return all[overflowIdx]
 end
 
--- New window in the first empty cell. Either an app's new window (Terminal gets a fresh shell,
--- other apps get ⌘N, or are launched if not running), or a command typed into a new Terminal window.
-local function newWindowInEmptyCell()
-  local nw = CFG.newWindow or DEFAULTS.newWindow
-  local isCommand = nw.kind == "command" and (nw.command or "") ~= ""
-  local bundleID = isCommand and TERMINAL or (nw.bundleID ~= "" and nw.bundleID or TERMINAL)
-  local target = firstEmptyCell()
+-- Opening a new window ---------------------------------------------------------------------------
+-- ⌃⌥⌘N opens one of four things (settings > newWindow, picked in the welcome tour or Windows):
+--   role "browser"  a browser window, optionally at `url`
+--   role "note"     a new note in the chosen notes app
+--   role "email"    a new message in the chosen mail app
+--   role "terminal" a terminal window, optionally running `command` (kind = "command")
+-- Older settings without a role still work: kind "app" is ⌘N in that app, kind "command" runs in Terminal.
+local ITERM = "com.googlecode.iterm2"
+local SAFARI = "com.apple.Safari"
+-- Browsers that take --new-window <url> on the command line (Chromium family and Firefox).
+local NEW_WINDOW_ARG = { [CHROME] = true, ["com.brave.Browser"] = true, ["com.microsoft.edgemac"] = true,
+  ["com.vivaldi.Vivaldi"] = true, ["org.mozilla.firefox"] = true, ["company.thebrowser.Browser"] = true,
+  ["com.operasoftware.Opera"] = true }
+
+local function asString(v) return '"' .. tostring(v):gsub("\\", "\\\\"):gsub('"', '\\"') .. '"' end
+local function normalizeURL(u)
+  u = (u or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if u ~= "" and not u:find("^%a[%w+.-]*:") then u = "https://" .. u end
+  return u
+end
+
+-- Open a new window of `bundleID` and call onWindow(win) once it exists. `opts` is the command to run
+-- (a string, for Terminal) or { command = ..., url = ... }. Apps that add to their front window
+-- instead of opening one (Notes' ⌘N) get that window placed.
+local function spawnWindow(bundleID, opts, onWindow)
+  if type(opts) ~= "table" then opts = { command = opts } end
+  local cmd = opts.command or ""
+  local url = normalizeURL(opts.url)
   local before = {}
+  local typeAfter = nil -- a command to type into the new window (terminals we can't script)
   local tries = 0
+  local function remember() for _, w in ipairs(windowsOf(bundleID)) do before[w:id()] = true end end
   local function settle()
     tries = tries + 1
     local new = nil
@@ -665,39 +688,68 @@ local function newWindowInEmptyCell()
       if not before[w:id()] then new = w end -- newest wins
     end
     if not new then
-      if tries < 15 then return hs.timer.doAfter(0.1, settle) end
-      -- some apps add to their front window instead of opening one (Notes' ⌘N): place that window
+      if tries < 20 then return hs.timer.doAfter(0.1, settle) end
       new = appWindow(bundleID)
       if not new then return end
     end
+    onWindow(new)
+    if typeAfter then
+      hs.timer.doAfter(0.4, function()
+        new:focus()
+        hs.eventtap.keyStrokes(typeAfter)
+        hs.eventtap.keyStroke({}, "return")
+      end)
+    end
+  end
+  local function open(app)
+    remember()
+    if bundleID == TERMINAL then
+      hs.osascript.applescript('tell application "Terminal"\n do script ' .. asString(cmd) .. '\n activate\n end tell')
+    elseif bundleID == ITERM then
+      hs.osascript.applescript('tell application "iTerm"\n activate\n set w to (create window with default profile)\n'
+        .. (cmd ~= "" and ('tell current session of w to write text ' .. asString(cmd) .. '\n') or "") .. 'end tell')
+    elseif url ~= "" and bundleID == SAFARI then
+      hs.osascript.applescript('tell application "Safari"\n make new document with properties {URL:' .. asString(url) .. '}\n activate\n end tell')
+    elseif url ~= "" and NEW_WINDOW_ARG[bundleID] then
+      hs.task.new("/usr/bin/open", nil, { "-nb", bundleID, "--args", "--new-window", url }):start()
+    else
+      app = app or hs.application.get(bundleID)
+      app:activate()
+      hs.eventtap.keyStroke({ "cmd" }, "n", 0, app)
+      if cmd ~= "" then typeAfter = cmd end
+      if url ~= "" then -- a browser we can't script: new window, then type the address
+        typeAfter = url
+      end
+    end
+    hs.timer.doAfter(0.1, settle)
+  end
+  local scripted = bundleID == TERMINAL or bundleID == ITERM or (url ~= "" and (bundleID == SAFARI or NEW_WINDOW_ARG[bundleID]))
+  local app = hs.application.get(bundleID)
+  if app or scripted then return open(app) end
+  -- not running: launch, wait for it to be ready, then ⌘N (so Mail opens a message, not just its viewer)
+  hs.application.launchOrFocusByBundleID(bundleID)
+  local waited = 0
+  local function ready()
+    waited = waited + 1
+    local a = hs.application.get(bundleID)
+    if a and (a:mainWindow() or waited > 30) then return hs.timer.doAfter(0.4, function() open(a) end) end
+    if waited < 60 then hs.timer.doAfter(0.1, ready) end
+  end
+  hs.timer.doAfter(0.2, ready)
+end
+
+-- New window in the first empty cell (see "Opening a new window" above for what it opens).
+local function newWindowInEmptyCell()
+  local nw = CFG.newWindow or DEFAULTS.newWindow
+  local isCommand = nw.kind == "command" and (nw.command or "") ~= ""
+  local bundleID = nw.bundleID ~= "" and nw.bundleID or TERMINAL
+  -- a command only goes to an app chosen as a terminal (older settings kept another app's id here)
+  if nw.kind == "command" and nw.role ~= "terminal" then bundleID = TERMINAL end
+  local target = firstEmptyCell()
+  spawnWindow(bundleID, { command = isCommand and nw.command or "", url = nw.role == "browser" and nw.url or "" }, function(new)
     placeGrid(new, target.sc, target.cols, target.rows, target.c, 1, target.r, 1)
     new:focus()
-  end
-  local function commandN(app)
-    for _, w in ipairs(windowsOf(bundleID)) do before[w:id()] = true end
-    app:activate()
-    hs.eventtap.keyStroke({ "cmd" }, "n", 0, app)
-    hs.timer.doAfter(0.1, settle)
-  end
-  local app = hs.application.get(bundleID)
-  if bundleID == TERMINAL then
-    for _, w in ipairs(windowsOf(bundleID)) do before[w:id()] = true end
-    local cmd = isCommand and nw.command:gsub("\\", "\\\\"):gsub('"', '\\"') or ""
-    hs.osascript.applescript('tell application "Terminal"\n do script "' .. cmd .. '"\n activate\n end tell')
-    hs.timer.doAfter(0.1, settle)
-  elseif app then
-    commandN(app)
-  else -- not running: launch, wait for it to be ready, then ⌘N (so Mail opens a message, not just its viewer)
-    hs.application.launchOrFocusByBundleID(bundleID)
-    local waited = 0
-    local function ready()
-      waited = waited + 1
-      local a = hs.application.get(bundleID)
-      if a and (a:mainWindow() or waited > 30) then return hs.timer.doAfter(0.4, function() commandN(a) end) end
-      if waited < 60 then hs.timer.doAfter(0.1, ready) end
-    end
-    hs.timer.doAfter(0.2, ready)
-  end
+  end)
 end
 
 -- Actions (what the settings window lists) -------------------------------------------------------
@@ -1443,7 +1495,7 @@ local function onMessage(msg)
     elseif m.name == "dragMods" and type(v) == "table" then CFG.dragSwap.mods = v
     elseif m.name == "newWindow" and type(v) == "table" then
       local cur = CFG.newWindow or copy(DEFAULTS.newWindow)
-      for _, f in ipairs({ "kind", "bundleID", "appName", "command" }) do
+      for _, f in ipairs({ "kind", "bundleID", "appName", "command", "role", "url" }) do
         if type(v[f]) == "string" then cur[f] = v[f] end
       end
       CFG.newWindow = cur

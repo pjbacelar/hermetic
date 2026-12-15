@@ -1,6 +1,9 @@
 // Hermetic welcome tour. Opens on first launch (and from ⋯ > Welcome Tour…): permissions, pick what
 // ⌃⌥⌘N opens, open a window with it, move it around, save a layout, done. Every step ticks itself off
 // by watching the engine's shortcut counters (state.usage), so people learn by doing, not reading.
+//
+// Look: a small pane of frosted glass at the right edge of the screen, white and silver on whatever is
+// behind it. One idea per screen, one line of text, the shortcut as big glass keycaps.
 import AppKit
 import SwiftUI
 
@@ -12,8 +15,18 @@ extension Notification.Name { static let startTour = Notification.Name("Hermetic
 enum TourStep: Int, CaseIterable, Comparable {
     case welcome, permissions, choose, tryIt, organize, save, done
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-    /// The steps shown in the progress bar.
+    /// The steps shown in the progress dots.
     static let counted: [TourStep] = [.permissions, .choose, .tryIt, .organize, .save]
+}
+
+/// White, at a few strengths: the whole palette of the tour.
+enum Glass {
+    static let text = Color.white
+    static let soft = Color.white.opacity(0.62)
+    static let faint = Color.white.opacity(0.38)
+    static let fill = Color.white.opacity(0.10)
+    static let fillHi = Color.white.opacity(0.18)
+    static let line = Color.white.opacity(0.22)
 }
 
 // MARK: - Root: the tour or the settings
@@ -35,15 +48,15 @@ struct RootView: View {
             }
         }
         .background(TourWindow(touring: touring))
-        .onAppear { if !tourDone { touring = true } }
+        .onAppear { if !tourDone || UserDefaults.standard.object(forKey: "tourStartStep") != nil { touring = true } }
         .onReceive(NotificationCenter.default.publisher(for: .startTour)) { _ in
             withAnimation(.easeInOut(duration: 0.3)) { touring = true }
         }
     }
 }
 
-/// While touring, the window is small, floats at the right edge of the screen (so the windows people
-/// open and move stay in view) and has no title. Afterwards it goes back to a normal settings window.
+/// While touring, the window is a small see-through pane that floats at the right edge of the screen
+/// (so the windows people open and move stay in view). Afterwards it's a normal settings window again.
 struct TourWindow: NSViewRepresentable {
     let touring: Bool
     final class V: NSView { var applied: Bool? }
@@ -55,7 +68,7 @@ struct TourWindow: NSViewRepresentable {
             let first = v.applied == nil
             v.applied = touring
             if first && !touring { return } // a normal launch: leave the window where SwiftUI put it
-            let size = touring ? NSSize(width: 580, height: 700) : NSSize(width: 820, height: 760)
+            let size = touring ? NSSize(width: 460, height: 580) : NSSize(width: 820, height: 760)
             let vf = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let origin = touring
                 ? NSPoint(x: vf.maxX - size.width - 32, y: vf.midY - size.height / 2)
@@ -63,9 +76,30 @@ struct TourWindow: NSViewRepresentable {
             w.level = touring ? .floating : .normal
             w.titleVisibility = touring ? .hidden : .visible
             w.titlebarAppearsTransparent = touring
+            w.isOpaque = !touring
+            w.backgroundColor = touring ? .clear : .windowBackgroundColor
+            w.isMovableByWindowBackground = touring
+            w.toolbar?.isVisible = !touring
+            w.titleVisibility = touring ? .hidden : .visible // after the toolbar: showing it again resets this
+            if touring { w.styleMask.insert(.fullSizeContentView) } else { w.styleMask.remove(.fullSizeContentView) }
             w.setFrame(NSRect(origin: origin, size: size), display: true, animate: !first)
+            // SwiftUI puts the title back when it updates the toolbar: hide it again once that's done
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if v.applied == true { w.titleVisibility = .hidden } }
         }
     }
+}
+
+/// Frosted glass that blurs whatever is behind the window, and stays frosted when it isn't focused.
+struct FrostedGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        let raw = UserDefaults.standard.object(forKey: "tourMaterial") as? Int
+        v.material = raw.flatMap(NSVisualEffectView.Material.init(rawValue:)) ?? .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: - The tour
@@ -75,50 +109,55 @@ struct TourView: View {
     @AppStorage("tourDone") private var tourDone = false
     let finish: () -> Void
 
-    @State private var step: TourStep = .welcome
+    /// `--args -tourStartStep 4` opens the tour at that step (for screenshots and testing).
+    @State private var step: TourStep = TourStep(rawValue: UserDefaults.standard.integer(forKey: "tourStartStep")) ?? .welcome
     @State private var forward = true
     @State private var baseline: [String: Double] = [:] // shortcut counters when the step began
     @State private var baseLayouts: Set<String> = []
+    @State private var snapped = false
     @State private var showFinal = false
+    @State private var movesDone = 0
     private let poll = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     private var usage: [String: Double] { store.state?.usage ?? [:] }
-    private func times(_ id: String) -> Int { Int(usage[id, default: 0] - baseline[id, default: 0]) }
-    private func did(_ ids: String...) -> Bool { ids.contains { times($0) > 0 } }
+    private func did(_ id: String) -> Bool { usage[id, default: 0] > baseline[id, default: 0] }
+    private var opened: Int { Int(usage["newTerminal", default: 0] - baseline["newTerminal", default: 0]) }
     private var newLayout: Layout? { store.state?.layouts.first { !baseLayouts.contains($0.id) } }
     private var accessibility: Bool { store.state?.perms?.accessibility ?? false }
 
-    private var organizeDone: Int {
-        [did("moveLeft", "moveRight"), did("heightUp", "heightDown"), did("wider", "narrower"), did("centerHalf")]
-            .filter { $0 }.count
-    }
-
     var body: some View {
         ZStack {
-            TourBackground()
+            FrostedGlass()
+            LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.02), .clear], startPoint: .top, endPoint: .bottom)
             VStack(spacing: 0) {
-                TourProgress(step: step)
-                    .padding(.top, 40)
+                TourDots(step: step)
+                    .padding(.top, 34)
                     .opacity(step == .welcome || step == .done ? 0 : 1)
                 ZStack {
                     content
                         .id(step)
                         .transition(.asymmetric(
-                            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
+                            insertion: .offset(x: forward ? 40 : -40).combined(with: .opacity),
+                            removal: .offset(x: forward ? -40 : 40).combined(with: .opacity)))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
                 footer
             }
             if showFinal {
-                Color.black.opacity(0.35).ignoresSafeArea().transition(.opacity)
+                Color.black.opacity(0.25).transition(.opacity)
                 FinalCard(openSettings: { done() })
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
         }
-        .tint(.hermetic)
-        .onReceive(poll) { _ in store.refresh() }
+        .ignoresSafeArea()
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .foregroundStyle(Glass.text)
+        .environment(\.colorScheme, .dark)
+        .tint(.white)
+        .onReceive(poll) { _ in
+            store.refresh()
+            if !snapped && store.state != nil { snapshot() } // the engine answered after the step began
+        }
         .onAppear { snapshot() }
     }
 
@@ -127,14 +166,14 @@ struct TourView: View {
         case .welcome: WelcomeStep()
         case .permissions: PermissionsStep()
         case .choose: ChooseStep()
-        case .tryIt: TryStep(opened: times("newTerminal"))
-        case .organize: OrganizeStep(usage: usage, baseline: baseline)
+        case .tryIt: TryStep(opened: opened)
+        case .organize: OrganizeStep(usage: usage, baseline: baseline, done: $movesDone)
         case .save: SaveStep(saved: newLayout)
-        case .done: DoneStep(onShown: {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { showFinal = true }
+        case .done: DoneStep {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) { showFinal = true }
             }
-        })
+        }
         }
     }
 
@@ -143,33 +182,28 @@ struct TourView: View {
     private var footer: some View {
         HStack {
             if step == .welcome {
-                Button("Skip Tour") { done() }.buttonStyle(.plain).foregroundStyle(.secondary)
+                Button("Skip") { done() }.buttonStyle(QuietButton())
             } else if step != .done {
-                Button { go(-1) } label: { Label("Back", systemImage: "chevron.left") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                Button { go(-1) } label: { Image(systemName: "chevron.left") }.buttonStyle(QuietButton())
             }
             Spacer()
-            if let skip = skipLabel {
-                Button(skip) { go(1) }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.trailing, 12)
-            }
+            if let skip = skipLabel { Button(skip) { go(1) }.buttonStyle(QuietButton()).padding(.trailing, 6) }
             if step != .done {
-                Button { go(1) } label: {
-                    Text(primaryLabel).frame(minWidth: 110)
-                }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canContinue)
+                Button(primaryLabel) { go(1) }
+                    .buttonStyle(PillButton())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canContinue)
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 24)
-        .frame(height: 76)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 22)
+        .frame(height: 70)
     }
 
     private var primaryLabel: String {
         switch step {
-        case .welcome: "Get Started"
-        case .save: newLayout == nil ? "Continue" : "Finish"
+        case .welcome: "Start"
+        case .save where newLayout != nil: "Finish"
         default: "Continue"
         }
     }
@@ -177,19 +211,16 @@ struct TourView: View {
     private var canContinue: Bool {
         switch step {
         case .permissions: accessibility
-        case .tryIt: did("newTerminal")
-        case .organize: organizeDone >= 2
+        case .tryIt: opened > 0
+        case .organize: movesDone >= 2
         case .save: newLayout != nil
         default: true
         }
     }
 
-    /// Steps that can be passed without doing them.
     private var skipLabel: String? {
         switch step {
-        case .tryIt where !did("newTerminal"): "Skip"
-        case .organize where organizeDone < 2: "Skip"
-        case .save where newLayout == nil: "Skip"
+        case .tryIt where opened == 0, .organize where movesDone < 2, .save where newLayout == nil: "Skip"
         default: nil
         }
     }
@@ -197,13 +228,15 @@ struct TourView: View {
     private func go(_ d: Int) {
         guard let next = TourStep(rawValue: step.rawValue + d) else { return }
         forward = d > 0
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { step = next }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { step = next }
         snapshot()
     }
 
     private func snapshot() {
+        snapped = store.state != nil
         baseline = usage
         baseLayouts = Set((store.state?.layouts ?? []).map(\.id))
+        movesDone = 0
     }
 
     private func done() {
@@ -215,15 +248,18 @@ struct TourView: View {
 
 // MARK: - Steps
 
-struct StepHeader: View {
+/// Title and one line. That's all the reading a step asks for.
+struct StepText: View {
     let title: String
-    let text: String
+    let line: String
     var body: some View {
-        VStack(spacing: 10) {
-            Text(title).font(.system(size: 26, weight: .bold, design: .rounded)).multilineTextAlignment(.center)
-            Text(text).font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 440)
+        VStack(spacing: 8) {
+            Text(title).font(.system(size: 24, weight: .semibold, design: .rounded))
+                .multilineTextAlignment(.center)
+                .contentTransition(.opacity)
+            Text(line).font(.system(size: 13)).foregroundStyle(Glass.soft)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 340)
         }
     }
 }
@@ -231,25 +267,22 @@ struct StepHeader: View {
 struct WelcomeStep: View {
     @State private var appeared = false
     var body: some View {
-        VStack(spacing: 28) {
+        VStack(spacing: 30) {
             Spacer(minLength: 0)
             ZStack {
-                AssemblingGrid().frame(width: 360, height: 190)
+                AssemblingGrid().frame(width: 300, height: 156)
                 Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().frame(width: 96, height: 96)
-                    .shadow(color: .hermetic.opacity(0.5), radius: 24, y: 8)
-                    .scaleEffect(appeared ? 1 : 0.4)
+                    .resizable().frame(width: 84, height: 84)
+                    .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+                    .scaleEffect(appeared ? 1 : 0.5)
                     .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? -8 : 20)
             }
-            StepHeader(title: "Welcome to Hermetic",
-                       text: "Every window snaps to a grid, and every move is one shortcut away. Let's set up your first window. It takes about a minute.")
+            StepText(title: "Welcome to Hermetic", line: "Every window on a grid, every move one shortcut away.")
                 .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 12)
+                .offset(y: appeared ? 0 : 10)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
-        .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.7).delay(0.35)) { appeared = true } }
+        .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.4)) { appeared = true } }
     }
 }
 
@@ -259,190 +292,232 @@ struct PermissionsStep: View {
         let p = store.state?.perms ?? Perms()
         VStack(spacing: 26) {
             Spacer(minLength: 0)
-            IconTile(symbol: "hand.raised.fill", color: .orange, size: 64)
-            StepHeader(title: "Let Hermetic move your windows",
-                       text: "Hermetic runs on Hammerspoon. macOS asks you to allow it once. Turn on Hammerspoon in the list that opens, then come back here.")
-            VStack(spacing: 10) {
-                permRow("Accessibility", "Required. Moves windows and runs every shortcut.",
-                        "accessibility", "figure.wave.circle.fill", .blue, p.accessibility)
-                permRow("Screen Recording", "Optional. The window picture while dragging, screenshots and recording.",
-                        "screenRecording", "record.circle.fill", .red, p.screenRecording)
+            GlassIcon(symbol: "hand.raised", size: 64)
+            StepText(title: "Allow Hermetic", line: "Turn on Hammerspoon in the list that opens.")
+            VStack(spacing: 8) {
+                permRow("Accessibility", "accessibility", p.accessibility)
+                permRow("Screen Recording", "screenRecording", p.screenRecording, optional: true)
             }
-            .frame(maxWidth: 460)
+            .frame(width: 320)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
     }
 
-    private func permRow(_ title: String, _ desc: String, _ which: String, _ sym: String, _ color: Color, _ ok: Bool) -> some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: sym, color: color, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(desc).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+    private func permRow(_ title: String, _ which: String, _ ok: Bool, optional: Bool = false) -> some View {
+        HStack {
+            Text(title).font(.system(size: 13, weight: .medium))
+            if optional { Text("optional").font(.system(size: 11)).foregroundStyle(Glass.faint) }
             Spacer()
             if ok {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(.green)
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
                     .transition(.scale.combined(with: .opacity))
             } else {
-                Button("Allow…") { store.send(["type": "perm", "which": which], refreshAfter: false) }
+                Button("Allow") { store.send(["type": "perm", "which": which], refreshAfter: false) }
+                    .buttonStyle(PillButton(small: true))
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.background.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ok ? .green.opacity(0.5) : .clear))
+        .padding(.horizontal, 14).frame(height: 44)
+        .glassPanel(radius: 12, lit: ok)
         .animation(.spring(response: 0.4, dampingFraction: 0.7), value: ok)
     }
 }
 
 // MARK: Choose what ⌃⌥⌘N opens
 
-struct NewWindowChoice: Identifiable {
-    let id: String
-    let title: String
-    let detail: String
-    let bundleID: String
-    let appName: String
-    var command: String? = nil // set: runs this in a new Terminal window
-    var installed: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil }
+struct AppOption: Hashable { let bundleID: String; let name: String }
+
+/// The four things ⌃⌥⌘N can open, each with the apps people are likely to have for it.
+enum WindowRole: String, CaseIterable, Identifiable {
+    case browser, note, email, terminal
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .browser: "Browser"; case .note: "Note"; case .email: "Email"; case .terminal: "Terminal" }
+    }
+    var hint: String {
+        switch self {
+        case .browser: "A new browser window, at the URL if you set one."
+        case .note: "A new note in your notes app."
+        case .email: "A new message in your mail app."
+        case .terminal: "A new terminal window, running the command if you set one."
+        }
+    }
+    var candidates: [AppOption] {
+        switch self {
+        case .browser: [.init(bundleID: "com.apple.Safari", name: "Safari"), .init(bundleID: "com.google.Chrome", name: "Google Chrome"),
+                        .init(bundleID: "company.thebrowser.Browser", name: "Arc"), .init(bundleID: "com.brave.Browser", name: "Brave"),
+                        .init(bundleID: "org.mozilla.firefox", name: "Firefox"), .init(bundleID: "com.microsoft.edgemac", name: "Microsoft Edge"),
+                        .init(bundleID: "com.vivaldi.Vivaldi", name: "Vivaldi"), .init(bundleID: "com.operasoftware.Opera", name: "Opera")]
+        case .note: [.init(bundleID: "com.apple.Notes", name: "Notes"), .init(bundleID: "md.obsidian", name: "Obsidian"),
+                     .init(bundleID: "net.shinyfrog.bear", name: "Bear"), .init(bundleID: "com.lukilabs.lukiapp", name: "Craft"),
+                     .init(bundleID: "notion.id", name: "Notion"), .init(bundleID: "com.apple.TextEdit", name: "TextEdit")]
+        case .email: [.init(bundleID: "com.apple.mail", name: "Mail"), .init(bundleID: "com.microsoft.Outlook", name: "Microsoft Outlook"),
+                      .init(bundleID: "com.readdle.SparkDesktop", name: "Spark"), .init(bundleID: "com.mimestream.Mimestream", name: "Mimestream"),
+                      .init(bundleID: "it.bloop.airmail2", name: "Airmail")]
+        case .terminal: [.init(bundleID: "com.apple.Terminal", name: "Terminal"), .init(bundleID: "com.googlecode.iterm2", name: "iTerm"),
+                         .init(bundleID: "com.mitchellh.ghostty", name: "Ghostty"), .init(bundleID: "dev.warp.Warp-Stable", name: "Warp"),
+                         .init(bundleID: "com.github.wez.wezterm", name: "WezTerm"), .init(bundleID: "net.kovidgoyal.kitty", name: "kitty"),
+                         .init(bundleID: "org.alacritty", name: "Alacritty")]
+        }
+    }
+    var installed: [AppOption] { candidates.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil } }
+    var defaultApp: AppOption {
+        if self == .browser, let b = defaultBrowser() { return b }
+        return installed.first ?? candidates[0]
+    }
+    /// The app the settings name for this role, or its default.
+    func app(_ nw: NewWindow) -> AppOption {
+        WindowRole.current(nw) == self ? AppOption(bundleID: nw.bundleID, name: nw.appName) : defaultApp
+    }
+    /// Which role the settings are: the saved one, else worked out from older settings.
+    static func current(_ nw: NewWindow) -> WindowRole {
+        if let r = WindowRole(rawValue: nw.role) { return r }
+        if nw.kind == "command" { return .terminal }
+        return allCases.first { $0.candidates.contains { $0.bundleID == nw.bundleID } } ?? .terminal
+    }
 }
 
-let newWindowChoices: [NewWindowChoice] = [
-    .init(id: "terminal", title: "New Terminal Window", detail: "A fresh shell", bundleID: "com.apple.Terminal", appName: "Terminal"),
-    .init(id: "command", title: "Terminal + Command", detail: "Runs a command for you", bundleID: "com.apple.Terminal",
-          appName: "Terminal", command: "claude"),
-    .init(id: "note", title: "New Note", detail: "Notes", bundleID: "com.apple.Notes", appName: "Notes"),
-    .init(id: "email", title: "New Email", detail: "Mail", bundleID: "com.apple.mail", appName: "Mail"),
-    .init(id: "safari", title: "New Safari Window", detail: "Safari", bundleID: "com.apple.Safari", appName: "Safari"),
-    .init(id: "chrome", title: "New Chrome Window", detail: "Google Chrome", bundleID: "com.google.Chrome", appName: "Google Chrome"),
-    .init(id: "textedit", title: "New Text Document", detail: "TextEdit", bundleID: "com.apple.TextEdit", appName: "TextEdit"),
-]
+func defaultBrowser() -> AppOption? {
+    guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
+          let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+    return AppOption(bundleID: id, name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
+}
 
-let commandSuggestions = ["claude", "htop", "npm run dev", "git status"]
+func pickOtherApp() -> AppOption? {
+    let panel = NSOpenPanel()
+    panel.directoryURL = URL(fileURLWithPath: "/Applications")
+    panel.allowedContentTypes = [.application]
+    panel.canChooseDirectories = false
+    panel.prompt = "Choose"
+    guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+    return AppOption(bundleID: id, name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
+}
+
+extension Store {
+    func sendNewWindow(role: WindowRole, app: AppOption, command: String, url: String) {
+        let cmd = command.trimmingCharacters(in: .whitespaces)
+        send(["type": "setting", "name": "newWindow", "value": [
+            "role": role.rawValue, "kind": role == .terminal && !cmd.isEmpty ? "command" : "app",
+            "bundleID": app.bundleID, "appName": app.name, "command": command, "url": url,
+        ] as [String: Any]])
+    }
+}
+
+let commandSuggestions = ["claude", "htop", "npm run dev"]
 
 struct ChooseStep: View {
     @EnvironmentObject var store: Store
+    @State private var role: WindowRole = .terminal
+    @State private var app: AppOption = WindowRole.terminal.defaultApp
     @State private var command = ""
-    @State private var picked: String? = nil // shows the choice right away, before the engine answers
+    @State private var url = ""
+    @State private var loaded = false
 
-    private var nw: NewWindow { store.state?.settings?.newWindow ?? NewWindow() }
-    private var selected: String {
-        if let picked { return picked }
-        if nw.kind == "command" { return "command" }
-        return newWindowChoices.first { $0.command == nil && $0.bundleID == nw.bundleID }?.id ?? "other"
-    }
     private var newKey: Action? { store.state?.actions.first { $0.id == "newTerminal" } }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 22) {
+            Spacer(minLength: 0)
+            GlassKeys(mods: newKey?.mods ?? ["ctrl", "alt", "cmd"], key: newKey?.key ?? "n", size: 34)
+            StepText(title: "What should it open?", line: "A new window, in the first empty spot.")
             HStack(spacing: 10) {
-                Text("What should").font(.system(size: 26, weight: .bold, design: .rounded))
-                KeyCaps(mods: newKey?.mods ?? ["ctrl", "alt", "cmd"], key: newKey?.key ?? "n").scaleEffect(1.25).padding(.horizontal, 8)
-                Text("open?").font(.system(size: 26, weight: .bold, design: .rounded))
-            }
-            .padding(.top, 18)
-            Text("One shortcut opens a new window in the first empty spot on your screen. Pick what it opens. You can change it any time in Windows.")
-                .font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(newWindowChoices.filter(\.installed)) { c in
-                    ChoiceCard(icon: AppIcons.icon(c.bundleID), title: c.title, detail: c.detail,
-                               badge: c.command != nil ? "chevron.left.forwardslash.chevron.right" : nil,
-                               selected: selected == c.id) { choose(c) }
+                ForEach(WindowRole.allCases) { r in
+                    ChoiceTile(icon: AppIcons.icon(r == role ? app.bundleID : r.defaultApp.bundleID), title: r.title,
+                               selected: role == r) { select(r) }
                 }
-                ChoiceCard(icon: nil, title: selected == "other" ? "New \(nw.appName) Window" : "Other App…",
-                           detail: selected == "other" ? "Click to pick another" : "Any app with ⌘N",
-                           badge: nil, selected: selected == "other") { chooseOther() }
             }
-            .frame(maxWidth: 480)
-            if selected == "command" {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Command", text: $command)
-                        .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
-                        .onChange(of: command) { _, v in send(["kind": "command", "command": v]) }
+            VStack(spacing: 8) {
+                appMenu
+                switch role {
+                case .browser: GlassField(prompt: "Open a URL (optional)", text: $url)
+                case .terminal:
+                    GlassField(prompt: "Run a command (optional)", text: $command, mono: true)
                     HStack(spacing: 6) {
                         ForEach(commandSuggestions, id: \.self) { s in
-                            Button(s) { command = s }
-                                .buttonStyle(.bordered).controlSize(.small).font(.system(.caption, design: .monospaced))
+                            Button(s) { command = command == s ? "" : s }.buttonStyle(ChipButton(on: command == s))
                         }
                     }
+                default: EmptyView()
                 }
-                .frame(maxWidth: 480)
-                .transition(.move(edge: .top).combined(with: .opacity))
             }
+            .id(role)
+            .transition(.opacity)
+            .frame(height: 104, alignment: .top)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: selected)
-        .onAppear { command = nw.command.isEmpty ? "claude" : nw.command }
+        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: role)
+        .onAppear(perform: load)
+        .onChange(of: store.state != nil) { _, _ in load() }
+        .onChange(of: command) { _, _ in if loaded { push() } }
+        .onChange(of: url) { _, _ in if loaded { push() } }
     }
 
-    private func choose(_ c: NewWindowChoice) {
-        picked = c.id
-        if c.command != nil {
-            send(["kind": "command", "command": command.isEmpty ? (c.command ?? "") : command])
-        } else {
-            send(["kind": "app", "bundleID": c.bundleID, "appName": c.appName])
+    private var appMenu: some View {
+        Menu {
+            ForEach(role.installed, id: \.self) { a in Button(a.name) { app = a; push() } }
+            Divider()
+            Button("Other App…") { if let a = pickOtherApp() { app = a; push() } }
+        } label: {
+            HStack(spacing: 7) {
+                if let icon = AppIcons.icon(app.bundleID) { Image(nsImage: icon).resizable().frame(width: 16, height: 16) }
+                Text(app.name).font(.system(size: 12, weight: .medium))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Glass.soft)
+            }
+            .padding(.horizontal, 12).frame(height: 30)
+            .glassPanel(radius: 15)
+            .contentShape(Capsule())
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { picked = nil }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
     }
 
-    private func chooseOther() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.canChooseDirectories = false
-        panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
-        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-        picked = "other"
-        send(["kind": "app", "bundleID": id, "appName": name])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { picked = nil }
+    private func load() {
+        guard !loaded, let nw = store.state?.settings?.newWindow else { return }
+        role = WindowRole.current(nw)
+        app = role.app(nw)
+        command = nw.command
+        url = nw.url
+        DispatchQueue.main.async { loaded = true }
     }
 
-    private func send(_ v: [String: Any]) { store.send(["type": "setting", "name": "newWindow", "value": v]) }
+    private func select(_ r: WindowRole) {
+        guard r != role else { return }
+        role = r
+        app = r.defaultApp
+        push()
+    }
+
+    private func push() { store.sendNewWindow(role: role, app: app, command: command, url: url) }
 }
 
-struct ChoiceCard: View {
+struct GlassField: View {
+    let prompt: String
+    @Binding var text: String
+    var mono = false
+    var body: some View {
+        TextField("", text: $text, prompt: Text(prompt).foregroundColor(Glass.faint))
+            .textFieldStyle(.plain).font(.system(size: 13, design: mono ? .monospaced : .default))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12).frame(width: 280, height: 32)
+            .glassPanel(radius: 10)
+    }
+}
+
+struct ChoiceTile: View {
     let icon: NSImage?
     let title: String
-    let detail: String
-    let badge: String?
     let selected: Bool
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                ZStack(alignment: .bottomTrailing) {
-                    if let icon {
-                        Image(nsImage: icon).resizable().frame(width: 34, height: 34)
-                    } else {
-                        IconTile(symbol: "plus", color: .gray, size: 30).frame(width: 34, height: 34)
-                    }
-                    if let badge {
-                        Image(systemName: badge).font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 16, height: 16).background(Circle().fill(Color.hermetic)).offset(x: 4, y: 4)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16))
-                    .foregroundStyle(selected ? Color.hermetic : Color.secondary.opacity(0.4))
-                    .contentTransition(.symbolEffect(.replace))
+            VStack(spacing: 8) {
+                if let icon { Image(nsImage: icon).resizable().frame(width: 40, height: 40) }
+                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(selected ? Glass.text : Glass.soft)
             }
-            .padding(10)
+            .frame(width: 88, height: 92)
+            .glassPanel(radius: 16, lit: selected, hover: hover)
+            .scaleEffect(selected ? 1.04 : 1)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(selected ? Color.hermetic.opacity(0.14) : Color.primary.opacity(hover ? 0.07 : 0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(selected ? Color.hermetic : Color.primary.opacity(0.08), lineWidth: selected ? 1.5 : 1))
-            .scaleEffect(selected ? 1.02 : 1)
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
@@ -456,109 +531,97 @@ struct TryStep: View {
     @EnvironmentObject var store: Store
     let opened: Int
     private var a: Action? { store.state?.actions.first { $0.id == "newTerminal" } }
-    private var what: String {
-        let nw = store.state?.settings?.newWindow ?? NewWindow()
-        return nw.kind == "command" ? "a Terminal running \(nw.command)" : "a new \(nw.appName) window"
-    }
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 28) {
             Spacer(minLength: 0)
-            MiniScreen(windows: opened > 0 ? Array(MiniScreen.cells.prefix(min(opened, 4))) : [], focus: opened - 1)
-                .frame(width: 300, height: 170)
-            StepHeader(title: opened > 0 ? "There it is" : "Open your first window",
-                       text: opened > 0
-                        ? "Hermetic put it in the first empty spot. Press it again for another one, two or three windows make the next step more fun."
-                        : "Press the shortcut below, anywhere. Hermetic opens \(what) in the first empty spot on your screen.")
-            BigKeys(mods: a?.mods ?? ["ctrl", "alt", "cmd"], key: a?.key ?? "n", hint: opened == 0, flash: opened)
-            StatusLine(done: opened > 0,
-                       waiting: "Waiting for the shortcut…",
-                       success: opened == 1 ? "1 window opened" : "\(opened) windows opened")
+            MiniScreen(windows: Array(MiniScreen.cells.prefix(min(opened, 4))), focus: opened - 1)
+                .frame(width: 240, height: 136)
+            GlassKeys(mods: a?.mods ?? ["ctrl", "alt", "cmd"], key: a?.key ?? "n", hint: opened == 0, lit: opened > 0, flash: opened)
+            StepText(title: opened == 0 ? "Press it" : "There it is",
+                     line: opened == 0 ? "Anywhere. Hermetic finds the spot." : "Press again for another. Two or three is perfect.")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
-        .animation(.spring(response: 0.5, dampingFraction: 0.75), value: opened)
+        .animation(.spring(response: 0.5, dampingFraction: 0.78), value: opened)
     }
 }
 
-// MARK: Organize
+// MARK: Organize: one move at a time
+
+struct Move { let title: String; let ids: [String] }
+let tourMoves: [Move] = [
+    .init(title: "Move it", ids: ["moveLeft", "moveRight"]),
+    .init(title: "Make it taller", ids: ["heightUp", "heightDown"]),
+    .init(title: "Make it wider", ids: ["wider", "narrower"]),
+    .init(title: "Centre it", ids: ["centerHalf"]),
+]
 
 struct OrganizeStep: View {
     @EnvironmentObject var store: Store
     let usage: [String: Double]
     let baseline: [String: Double]
+    @Binding var done: Int
+    @State private var index = 0
     @State private var sim = SimWindow()
     @State private var seen: [String: Double] = [:]
+    @State private var flash = 0
+    @State private var primed = false
 
-    private func times(_ id: String) -> Int { Int(usage[id, default: 0] - baseline[id, default: 0]) }
-    private func did(_ ids: [String]) -> Bool { ids.contains { times($0) > 0 } }
+    private var move: Move { tourMoves[min(index, tourMoves.count - 1)] }
+    private var finished: Bool { index >= tourMoves.count }
     private func action(_ id: String) -> Action? { store.state?.actions.first { $0.id == id } }
 
     var body: some View {
-        VStack(spacing: 18) {
-            MiniScreen(windows: [sim.cell], focus: 0)
-                .frame(width: 260, height: 146)
-                .padding(.top, 8)
-            StepHeader(title: "Now move it around",
-                       text: "The window you just opened has focus. Try a few of these, the list ticks itself off.")
-            VStack(spacing: 6) {
-                row("Move left or right", ["moveLeft", "moveRight"])
-                row("Taller, or pick a row", ["heightUp", "heightDown"])
-                row("Wider or narrower", ["wider", "narrower"])
-                row("Centre, then cycle the width", ["centerHalf"])
-                dragRow
+        VStack(spacing: 26) {
+            Spacer(minLength: 0)
+            MiniScreen(windows: [sim.cell], focus: 0).frame(width: 240, height: 136)
+            Group {
+                if finished {
+                    StepText(title: "That's the grid", line: "Hold ⌃⌥⌘ and drag one window onto another to swap them.")
+                } else {
+                    VStack(spacing: 22) {
+                        moveKeys
+                        StepText(title: move.title, line: "\(index + 1) of \(tourMoves.count)")
+                    }
+                }
             }
-            .frame(maxWidth: 460)
+            .id(index)
+            .transition(.opacity.combined(with: .offset(y: 8)))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
-        .onAppear { seen = usage }
+        .onAppear { seen = usage; primed = store.state != nil }
         .onChange(of: usage) { _, now in
+            if !primed { seen = now; primed = true; return } // first answer from the engine: not a move
             for (id, n) in now where n > seen[id, default: 0] {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { sim.apply(id) }
+                if !finished && move.ids.contains(id) { complete() }
             }
             seen = now
         }
     }
 
-    private func row(_ title: String, _ ids: [String]) -> some View {
-        let done = did(ids)
-        return HStack(spacing: 10) {
-            CheckDot(done: done)
-            Text(title).font(.system(size: 13, weight: done ? .medium : .regular)).foregroundStyle(done ? .primary : .secondary)
-            Spacer()
-            HStack(spacing: 6) {
-                ForEach(ids, id: \.self) { id in
-                    if let a = action(id), !a.key.isEmpty { KeyCaps(mods: a.mods, key: a.key) }
-                }
-            }
+    /// One set of modifiers, then each key (⌃⌥⌘ ← →), when the move's shortcuts share modifiers.
+    @ViewBuilder private var moveKeys: some View {
+        let acts = move.ids.compactMap(action).filter { !$0.key.isEmpty }
+        if let first = acts.first, acts.allSatisfy({ sig($0.mods, "") == sig(first.mods, "") }) {
+            GlassKeys(mods: first.mods, keys: acts.map(\.key), size: 46, hint: false, flash: flash)
+        } else {
+            HStack(spacing: 12) { ForEach(acts) { a in GlassKeys(mods: a.mods, key: a.key, size: 40, hint: false, flash: flash) } }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(done ? Color.green.opacity(0.08) : Color.primary.opacity(0.04)))
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: done)
     }
 
-    private var dragRow: some View {
-        let done = did(["dragSwap"])
-        let mods = store.state?.settings?.dragMods ?? ["ctrl", "alt", "cmd"]
-        return HStack(spacing: 10) {
-            CheckDot(done: done)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Drag one window onto another").font(.system(size: 13, weight: done ? .medium : .regular))
-                    .foregroundStyle(done ? .primary : .secondary)
-                Text("Bonus: they swap places. Needs two windows.").font(.caption).foregroundStyle(.tertiary)
-            }
-            Spacer()
-            KeyCaps(mods: mods, key: "", drag: true)
+    private func complete() {
+        flash += 1
+        done += 1
+        let at = index
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            guard index == at else { return }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { index += 1 }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(done ? Color.green.opacity(0.08) : Color.primary.opacity(0.04)))
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: done)
     }
 }
 
-/// A pretend window on a 4 x 2 grid that copies what the real shortcuts do, so the illustration
-/// moves along with the user.
+/// A pretend window on a 4 x 2 grid that copies what the real shortcuts do.
 struct SimWindow {
     var c = 0, r = 0, w = 1, h = 1
     var cell: MiniScreen.Cell { .init(c: c, r: r, w: w, h: h) }
@@ -585,34 +648,21 @@ struct SaveStep: View {
     private var a: Action? { store.state?.actions.first { $0.id == "saveLayout" } }
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 28) {
             Spacer(minLength: 0)
-            Group {
-                if let saved, let v = saved.variants.first {
-                    LayoutPreview(layout: v, w: 16, h: 9)
-                        .frame(width: 300, height: 169)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
-                } else {
-                    IconTile(symbol: "rectangle.3.group.fill", color: .blue, size: 72)
-                        .transition(.scale.combined(with: .opacity))
-                }
+            if let saved, !saved.key.isEmpty {
+                GlassKeys(mods: saved.mods, key: saved.key, hint: false, lit: true)
+                StepText(title: "Saved “\(saved.name)”", line: "Press it any time to bring it back.")
+            } else if saved != nil {
+                GlassIcon(symbol: "checkmark", size: 64)
+                StepText(title: "Saved", line: "Give it a shortcut in Saved Layouts.")
+            } else {
+                GlassKeys(mods: a?.mods ?? ["ctrl", "alt", "cmd"], key: a?.key ?? "=")
+                StepText(title: "Save the layout", line: "Name it, and one shortcut brings it all back.")
             }
-            StepHeader(title: saved == nil ? "Save it as a layout" : "Saved “\(saved?.name ?? "")”",
-                       text: saved == nil
-                        ? "Happy with how things look? Press the shortcut below, give the layout a name, and one shortcut brings it back any time."
-                        : (saved?.key.isEmpty == false
-                            ? "Press \(shortcutLabel(saved?.mods ?? [], saved?.key ?? "")) to bring it back. Try it after moving things around."
-                            : "Find it in Saved Layouts to give it a shortcut."))
-            if saved == nil {
-                BigKeys(mods: a?.mods ?? ["ctrl", "alt", "cmd"], key: a?.key ?? "=", hint: true, flash: 0)
-            } else if let saved, !saved.key.isEmpty {
-                BigKeys(mods: saved.mods, key: saved.key, hint: false, flash: 1)
-            }
-            StatusLine(done: saved != nil, waiting: "Waiting for a new layout…", success: "Layout saved")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
-        .animation(.spring(response: 0.5, dampingFraction: 0.75), value: saved?.id)
+        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: saved?.id)
     }
 }
 
@@ -624,206 +674,203 @@ struct DoneStep: View {
     var body: some View {
         ZStack {
             Confetti()
-            VStack(spacing: 22) {
+            VStack(spacing: 26) {
                 Spacer(minLength: 0)
                 ZStack {
-                    Circle().fill(Color.hermetic.opacity(0.18)).frame(width: 140, height: 140)
+                    Circle().fill(Glass.fill).frame(width: 120, height: 120)
+                        .overlay(Circle().strokeBorder(Glass.line))
+                        .scaleEffect(appeared ? 1 : 0.3)
+                    Image(systemName: "checkmark").font(.system(size: 42, weight: .semibold))
                         .scaleEffect(appeared ? 1 : 0.2)
-                    Circle().fill(Color.hermetic).frame(width: 96, height: 96)
-                        .shadow(color: .hermetic.opacity(0.6), radius: 20, y: 6)
-                        .scaleEffect(appeared ? 1 : 0.2)
-                    Image(systemName: "checkmark").font(.system(size: 44, weight: .bold)).foregroundStyle(.white)
-                        .scaleEffect(appeared ? 1 : 0.1)
-                        .rotationEffect(.degrees(appeared ? 0 : -30))
                 }
-                StepHeader(title: "Complete!",
-                           text: "You opened a window with one shortcut, moved it around the grid and saved a layout. That's the whole idea.")
+                StepText(title: "Complete", line: "You're all set.")
                     .opacity(appeared ? 1 : 0)
-                HStack(spacing: 8) {
-                    Recap(symbol: "plus.rectangle", text: "New window")
-                    Recap(symbol: "arrow.left.and.right", text: "Move")
-                    Recap(symbol: "rectangle.3.group", text: "Layouts")
-                    Recap(symbol: "hand.draw", text: "Swap")
-                }
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 10)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 36)
         }
         .onAppear {
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.6).delay(0.1)) { appeared = true }
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.62).delay(0.1)) { appeared = true }
             onShown()
         }
     }
 }
 
-struct Recap: View {
-    let symbol: String
-    let text: String
-    var body: some View {
-        Label(text, systemImage: symbol)
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-    }
-}
-
 struct FinalCard: View {
     let openSettings: () -> Void
-    @State private var steam = false
     var body: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle().fill(Color.yellow.opacity(0.18)).frame(width: 84, height: 84)
-                Image(systemName: "cup.and.saucer.fill").font(.system(size: 36)).foregroundStyle(.yellow)
-                    .offset(y: steam ? -2 : 2)
+        VStack(spacing: 18) {
+            Image(systemName: "cup.and.saucer").font(.system(size: 30, weight: .light))
+            VStack(spacing: 6) {
+                Text("Enjoying Hermetic?").font(.system(size: 18, weight: .semibold, design: .rounded))
+                Text("It's free. A coffee keeps it going.").font(.system(size: 12)).foregroundStyle(Glass.soft)
             }
-            .onAppear { withAnimation(.easeInOut(duration: 1.2).repeatForever()) { steam = true } }
-            Text("Enjoying Hermetic?").font(.system(size: 20, weight: .bold, design: .rounded))
-            Text("It's free and open source. If it saves you a few minutes a day, a coffee keeps it going.")
-                .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
-                Button { NSWorkspace.shared.open(coffeeURL) } label: {
-                    Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent).tint(.yellow).foregroundStyle(.black).controlSize(.large)
-                Button(action: openSettings) { Text("Open Settings").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered).controlSize(.large)
+                Button { NSWorkspace.shared.open(coffeeURL) } label: { Text("Buy Me a Coffee") }
+                    .buttonStyle(PillButton(full: true))
+                Button("Open Settings", action: openSettings)
+                    .buttonStyle(PillButton(full: true, quiet: true))
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(26)
-        .frame(width: 340)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12)))
-        .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
+        .padding(24)
+        .frame(width: 290)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+        .glassPanel(radius: 22)
+        .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
     }
 }
 
 // MARK: - Pieces
 
-struct TourBackground: View {
-    @State private var drift = false
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.background)
-            Circle().fill(Color.hermetic.opacity(0.22)).frame(width: 420).blur(radius: 90)
-                .offset(x: drift ? -120 : -60, y: drift ? -230 : -190)
-            Circle().fill(Color.blue.opacity(0.12)).frame(width: 360).blur(radius: 90)
-                .offset(x: drift ? 150 : 110, y: drift ? 240 : 280)
-        }
-        .ignoresSafeArea()
-        .onAppear { withAnimation(.easeInOut(duration: 9).repeatForever()) { drift = true } }
+extension View {
+    /// A pane of glass: a faint white fill and a hairline edge that's brighter at the top.
+    func glassPanel(radius: CGFloat, lit: Bool = false, hover: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(shape.fill(lit ? Glass.fillHi : Color.white.opacity(hover ? 0.14 : 0.07)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(lit ? 0.7 : 0.32), .white.opacity(lit ? 0.25 : 0.08)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
     }
 }
 
-struct TourProgress: View {
+/// White pill, dark text. Keeps its look when the window isn't focused (mid-tour, the window people
+/// just opened has focus, and stock prominent buttons would turn grey and look disabled).
+struct PillButton: ButtonStyle {
+    var full = false
+    var quiet = false
+    var small = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: small ? 12 : 13, weight: .semibold))
+            .foregroundStyle(quiet ? Color.white : Color.black.opacity(0.85))
+            .frame(minWidth: full || small ? nil : 96, maxWidth: full ? .infinity : nil)
+            .padding(.horizontal, small ? 12 : 18).padding(.vertical, small ? 5 : 9)
+            .background(Capsule().fill(quiet ? Glass.fill : Color.white.opacity(0.92)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(quiet ? 0.25 : 0)))
+            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.3)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.2), value: enabled)
+            .contentShape(Capsule())
+    }
+}
+
+struct QuietButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Glass.soft.opacity(configuration.isPressed ? 0.6 : 1))
+            .padding(8)
+            .contentShape(Rectangle())
+    }
+}
+
+struct ChipButton: ButtonStyle {
+    let on: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(on ? Glass.text : Glass.soft)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .glassPanel(radius: 8, lit: on)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+struct GlassIcon: View {
+    let symbol: String
+    let size: CGFloat
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: size * 0.42, weight: .light))
+            .frame(width: size, height: size)
+            .glassPanel(radius: size * 0.28)
+    }
+}
+
+struct TourDots: View {
     let step: TourStep
     var body: some View {
         HStack(spacing: 6) {
             ForEach(TourStep.counted, id: \.self) { s in
                 Capsule()
-                    .fill(s <= step ? Color.hermetic : Color.primary.opacity(0.12))
-                    .frame(width: s == step ? 28 : 8, height: 8)
+                    .fill(s <= step ? Color.white.opacity(0.9) : Color.white.opacity(0.2))
+                    .frame(width: s == step ? 22 : 6, height: 6)
             }
         }
-        .animation(.spring(response: 0.45, dampingFraction: 0.75), value: step)
+        .animation(.spring(response: 0.45, dampingFraction: 0.78), value: step)
     }
 }
 
-struct CheckDot: View {
-    let done: Bool
-    var body: some View {
-        Image(systemName: done ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 18))
-            .foregroundStyle(done ? Color.green : Color.secondary.opacity(0.5))
-            .contentTransition(.symbolEffect(.replace))
-            .symbolEffect(.bounce, value: done)
-    }
-}
-
-struct StatusLine: View {
-    let done: Bool
-    let waiting: String
-    let success: String
-    @State private var pulse = false
-    var body: some View {
-        HStack(spacing: 8) {
-            if done {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    .transition(.scale.combined(with: .opacity))
-            } else {
-                Circle().fill(Color.hermetic).frame(width: 8, height: 8)
-                    .scaleEffect(pulse ? 1.5 : 0.8).opacity(pulse ? 0.4 : 1)
-                    .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = true } }
-            }
-            Text(done ? success : waiting).font(.system(size: 13, weight: .medium)).foregroundStyle(done ? .primary : .secondary)
-                .contentTransition(.numericText())
-        }
-        .animation(.spring(response: 0.4, dampingFraction: 0.7), value: done)
-    }
-}
-
-/// The shortcut as big keycaps. With `hint`, the keys press down one after another, hold, and let go,
-/// to show the order. `flash` bumps when the shortcut was used: the keys glow green and bounce.
-struct BigKeys: View {
+/// The shortcut as glass keycaps. With `hint`, the keys press one after another, hold and let go, to
+/// show the order. `flash` bumps when the shortcut was used: the keys light up white and bounce.
+struct GlassKeys: View {
     let mods: [String]
-    let key: String
+    var keys: [String]
+    var size: CGFloat = 54
     var hint = true
-    var flash = 0
+    var lit = false   // stays lit (the shortcut is done)
+    var flash = 0     // bump for a short glow and a bounce
     @State private var bounce = false
+    @State private var glow = false
+
+    init(mods: [String], key: String, size: CGFloat = 54, hint: Bool = true, lit: Bool = false, flash: Int = 0) {
+        self.init(mods: mods, keys: [key], size: size, hint: hint, lit: lit, flash: flash)
+    }
+    init(mods: [String], keys: [String], size: CGFloat = 54, hint: Bool = true, lit: Bool = false, flash: Int = 0) {
+        self.mods = mods; self.keys = keys; self.size = size; self.hint = hint; self.lit = lit; self.flash = flash
+    }
 
     private var labels: [String] {
-        modOrder.filter(mods.contains).compactMap { modSym[$0] } + (key.isEmpty ? [] : [keySym[key] ?? key.uppercased()])
+        modOrder.filter(mods.contains).compactMap { modSym[$0] } + keys.filter { !$0.isEmpty }.map { keySym[$0] ?? $0.uppercased() }
     }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.32)) { ctx in
             let n = labels.count
             let tick = Int(ctx.date.timeIntervalSinceReferenceDate / 0.32) % (n + 4)
-            HStack(spacing: 10) {
+            HStack(spacing: size * 0.16) {
                 ForEach(Array(labels.enumerated()), id: \.offset) { i, l in
-                    BigKey(label: l, pressed: hint && tick >= i && tick < n + 1, lit: flash > 0)
+                    GlassKey(label: l, size: size, pressed: hint && tick >= i && tick < n + 1, lit: lit || glow)
                 }
             }
         }
-        .scaleEffect(bounce ? 1.08 : 1)
+        .scaleEffect(bounce ? 1.07 : 1)
         .onChange(of: flash) { _, _ in
-            withAnimation(.spring(response: 0.2, dampingFraction: 0.4)) { bounce = true }
+            glow = true
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) { bounce = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { bounce = false }
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.65)) { bounce = false }
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { glow = false }
         }
     }
 }
 
-struct BigKey: View {
+struct GlassKey: View {
     let label: String
+    let size: CGFloat
     let pressed: Bool
     let lit: Bool
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        let wide = label.count > 1
+        let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
         ZStack {
-            shape.fill(Color.black.opacity(0.35)).offset(y: 4) // the key's side
-            shape
-                .fill(LinearGradient(colors: lit ? [Color.green.opacity(0.55), Color.green.opacity(0.35)]
-                                                : [Color(white: 0.32), Color(white: 0.22)],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay(shape.strokeBorder(.white.opacity(lit ? 0.4 : 0.14), lineWidth: 1))
-                .overlay(Text(label).font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundStyle(.white))
-                .offset(y: pressed ? 4 : 0)
+            shape.fill(Color.black.opacity(0.25)).offset(y: size * 0.07) // the key's side
+            shape.fill(lit ? Color.white.opacity(0.85) : Color.white.opacity(0.12))
+                .background(shape.fill(.ultraThinMaterial))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.1)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .overlay(Text(label).font(.system(size: size * 0.38, weight: .medium, design: .rounded))
+                    .foregroundStyle(lit ? Color.black.opacity(0.8) : Color.white))
+                .offset(y: pressed ? size * 0.07 : 0)
         }
-        .frame(width: wide ? 96 : 58, height: 58)
-        .shadow(color: lit ? .green.opacity(0.45) : .clear, radius: 12)
+        .frame(width: label.count > 1 ? size * 1.7 : size, height: size)
+        .shadow(color: lit ? .white.opacity(0.5) : .clear, radius: 14)
         .animation(.easeOut(duration: 0.12), value: pressed)
-        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: lit)
+        .animation(.spring(response: 0.35, dampingFraction: 0.65), value: lit)
     }
 }
 
-/// A little monitor with a 4 x 2 grid. Windows are cells; the focused one is highlighted.
+/// A little screen with a 4 x 2 grid. Windows are cells; the focused one is the brightest.
 struct MiniScreen: View {
     struct Cell: Hashable { var c, r, w, h: Int }
     static let cells: [Cell] = [.init(c: 0, r: 0, w: 1, h: 1), .init(c: 1, r: 0, w: 1, h: 1),
@@ -832,31 +879,22 @@ struct MiniScreen: View {
     var focus = 0
     var body: some View {
         GeometryReader { geo in
-            let pad: CGFloat = 8, bar: CGFloat = 10
-            let gw = geo.size.width - pad * 2, gh = geo.size.height - pad * 2 - bar
-            let cw = gw / 4, ch = gh / 2
+            let pad: CGFloat = 7
+            let cw = (geo.size.width - pad * 2) / 4, ch = (geo.size.height - pad * 2) / 2
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.35))
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.12))
-                Rectangle().fill(.white.opacity(0.08)).frame(height: bar).clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                Color.clear.glassPanel(radius: 14)
                 ForEach(0..<8, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(.white.opacity(0.1), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         .frame(width: cw - 4, height: ch - 4)
-                        .offset(x: pad + CGFloat(i % 4) * cw + 2, y: pad + bar + CGFloat(i / 4) * ch + 2)
+                        .offset(x: pad + CGFloat(i % 4) * cw + 2, y: pad + CGFloat(i / 4) * ch + 2)
                 }
                 ForEach(Array(windows.enumerated()), id: \.offset) { i, w in
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(i == focus ? Color.hermetic.opacity(0.85) : Color.white.opacity(0.22))
-                        .overlay(alignment: .topLeading) {
-                            HStack(spacing: 2.5) {
-                                ForEach(0..<3, id: \.self) { _ in Circle().fill(.white.opacity(0.6)).frame(width: 4, height: 4) }
-                            }
-                            .padding(5)
-                        }
-                        .shadow(color: i == focus ? .hermetic.opacity(0.5) : .clear, radius: 8)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(i == focus ? 0.8 : 0.25))
+                        .shadow(color: .white.opacity(i == focus ? 0.35 : 0), radius: 10)
                         .frame(width: CGFloat(w.w) * cw - 4, height: CGFloat(w.h) * ch - 4)
-                        .offset(x: pad + CGFloat(w.c) * cw + 2, y: pad + bar + CGFloat(w.r) * ch + 2)
+                        .offset(x: pad + CGFloat(w.c) * cw + 2, y: pad + CGFloat(w.r) * ch + 2)
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
             }
@@ -864,7 +902,7 @@ struct MiniScreen: View {
     }
 }
 
-/// The welcome picture: grid cells spring in one by one, then a window hops between them.
+/// The welcome picture: glass cells spring in one by one, then a window hops between them.
 struct AssemblingGrid: View {
     @State private var shown = 0
     private let hops: [MiniScreen.Cell] = [.init(c: 0, r: 0, w: 1, h: 2), .init(c: 1, r: 0, w: 2, h: 2),
@@ -877,9 +915,7 @@ struct AssemblingGrid: View {
                 let hop = hops[Int(ctx.date.timeIntervalSinceReferenceDate / 1.1) % hops.count]
                 ZStack(alignment: .topLeading) {
                     ForEach(0..<8, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                        Color.clear.glassPanel(radius: 10)
                             .frame(width: cw - 8, height: ch - 8)
                             .scaleEffect(i < shown ? 1 : 0.5)
                             .opacity(i < shown ? 1 : 0)
@@ -887,11 +923,11 @@ struct AssemblingGrid: View {
                     }
                     if shown >= 8 {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.hermetic.opacity(0.35))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hermetic, lineWidth: 1.5))
+                            .fill(Color.white.opacity(0.22))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.7), lineWidth: 1))
                             .frame(width: CGFloat(hop.w) * cw - 8, height: CGFloat(hop.h) * ch - 8)
                             .offset(x: CGFloat(hop.c) * cw + 4, y: CGFloat(hop.r) * ch + 4)
-                            .animation(.spring(response: 0.5, dampingFraction: 0.72), value: hop)
+                            .animation(.spring(response: 0.5, dampingFraction: 0.75), value: hop)
                             .transition(.opacity)
                     }
                 }
@@ -900,36 +936,41 @@ struct AssemblingGrid: View {
         .onAppear {
             for i in 1...8 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(i)) {
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.65)) { shown = i }
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.68)) { shown = i }
                 }
             }
         }
     }
 }
 
-/// A one-shot burst of confetti in the brand colours, drawn on a Canvas.
+/// A one-shot burst of white and silver confetti. Each piece catches the light as it turns.
 struct Confetti: View {
-    private struct Bit { var x, vx, vy, spin, size: Double; var color: Color; var round: Bool }
+    private struct Bit { var x, vx, vy, spin, size, alpha, tone: Double; var round: Bool }
     @State private var start = Date()
-    private let bits: [Bit] = (0..<90).map { _ in
-        Bit(x: Double.random(in: 0.3...0.7), vx: Double.random(in: -0.45...0.45), vy: Double.random(in: -1.25 ... -0.6),
-            spin: Double.random(in: -8...8), size: Double.random(in: 5...10),
-            color: [Color.hermetic, .yellow, .blue, .pink, .green, .orange].randomElement()!, round: Bool.random())
+    private let bits: [Bit] = (0..<80).map { _ in
+        Bit(x: Double.random(in: 0.35...0.65), vx: Double.random(in: -0.42...0.42), vy: Double.random(in: -1.2 ... -0.55),
+            spin: Double.random(in: -7...7), size: Double.random(in: 4...9), alpha: Double.random(in: 0.45...0.95),
+            tone: Double.random(in: 0.72...1), round: Double.random(in: 0...1) < 0.3)
     }
     var body: some View {
         TimelineView(.animation) { ctx in
             let t = ctx.date.timeIntervalSince(start)
             Canvas { g, size in
-                guard t < 3.2 else { return }
+                guard t < 3.4 else { return }
                 for b in bits {
                     let x = (b.x + b.vx * t) * size.width
-                    let y = size.height * 0.42 + (b.vy * t + 0.9 * t * t) * size.height
+                    let y = size.height * 0.4 + (b.vy * t + 0.85 * t * t) * size.height
+                    let turn = b.spin * t
                     var c = g
-                    c.opacity = max(0, 1 - max(0, t - 2.2))
+                    c.opacity = b.alpha * max(0, 1 - max(0, t - 2.4))
                     c.translateBy(x: x, y: y)
-                    c.rotate(by: .radians(b.spin * t))
+                    c.rotate(by: .radians(turn))
+                    c.scaleBy(x: 1, y: max(0.15, abs(cos(turn * 0.8)))) // flips like paper
+                    let shine = b.tone * (0.75 + 0.25 * abs(sin(turn)))   // silver catching the light
                     let r = CGRect(x: -b.size / 2, y: -b.size / 4, width: b.size, height: b.round ? b.size : b.size / 2)
-                    c.fill(b.round ? Path(ellipseIn: r) : Path(r), with: .color(b.color))
+                    let piece = b.round ? Path(ellipseIn: r) : Path(r)
+                    c.fill(piece, with: .color(Color(white: shine)))
+                    c.stroke(piece, with: .color(.black.opacity(0.12)), lineWidth: 0.5)
                 }
             }
         }
